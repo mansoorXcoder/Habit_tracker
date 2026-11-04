@@ -19,6 +19,9 @@ import com.example.data.model.UserProfileEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,11 +62,18 @@ class HabitRepository(
 
     val backupManager = BackupRecoveryManager(habitDao, context)
 
+    private val _isInitialLoadComplete = MutableStateFlow(!autoInit)
+    val isInitialLoadComplete: StateFlow<Boolean> = _isInitialLoadComplete.asStateFlow()
+
     init {
         if (autoInit) {
             scope.launch {
-                backupManager.tryAutoRecoverIfDatabaseCleared()
-                SampleDataPreloader.seedDatabaseIfEmpty(habitDao)
+                try {
+                    backupManager.tryAutoRecoverIfDatabaseCleared()
+                    SampleDataPreloader.seedDatabaseIfEmpty(habitDao)
+                } finally {
+                    _isInitialLoadComplete.value = true
+                }
             }
         }
     }

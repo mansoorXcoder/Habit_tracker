@@ -1,8 +1,11 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,12 +46,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppearanceMode
 import com.example.data.model.FeedbackType
 import com.example.receiver.NotificationHelper
 import com.example.ui.HabitViewModel
@@ -84,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
+    val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { granted ->
@@ -97,6 +104,8 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
         }
     }
 
+    val isLoading by habitViewModel.isLoading.collectAsStateWithLifecycle()
+    val appearanceMode by habitViewModel.appearanceMode.collectAsStateWithLifecycle()
     val selectedTab by habitViewModel.selectedTab.collectAsStateWithLifecycle()
     val selectedHabitId by habitViewModel.selectedHabitId.collectAsStateWithLifecycle()
     val userName by habitViewModel.userName.collectAsStateWithLifecycle()
@@ -112,6 +121,18 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
     val allHabits by habitViewModel.allHabits.collectAsStateWithLifecycle()
     val allCategories by habitViewModel.allCategories.collectAsStateWithLifecycle()
     val habitDetailPair by habitViewModel.selectedHabitDetail.collectAsStateWithLifecycle()
+
+    // Apply System Wallpaper vs Black & White background on the Activity window
+    LaunchedEffect(appearanceMode) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (appearanceMode == AppearanceMode.SYSTEM_WALLPAPER) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.parseColor("#F5F6F8")))
+        }
+    }
 
     // Auto-dismiss success feedback after 3.5 seconds
     LaunchedEffect(feedbackMessage?.id) {
@@ -130,9 +151,13 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
         }
     }
 
+    val isWallpaperActive = appearanceMode == AppearanceMode.SYSTEM_WALLPAPER
+    val appContainerColor = if (isWallpaperActive) Color.Transparent else MonoBackgroundLight
+    val appBoxBgColor = if (isWallpaperActive) MonoBackgroundLight.copy(alpha = 0.72f) else MonoBackgroundLight
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = MonoBackgroundLight,
+        containerColor = appContainerColor,
         bottomBar = {
             HabitBottomBar(
                 selectedTab = if (selectedHabitId != null) 2 else selectedTab,
@@ -145,7 +170,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MonoBackgroundLight)
+                .background(appBoxBgColor)
                 .padding(bottom = innerPadding.calculateBottomPadding())
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
@@ -170,6 +195,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         userProfile = userProfile,
                         todayHabits = todayHabits,
                         progressStats = progressStats,
+                        isLoading = isLoading,
                         onToggleHabit = { habitId -> habitViewModel.toggleHabitToday(habitId) },
                         onHabitClick = { habitId -> habitViewModel.selectHabit(habitId) },
                         onAddHabitClick = { habitViewModel.openAddHabit() },
@@ -187,6 +213,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         categories = allCategories,
                         isHabitLimitUnlocked = progressStats.isHabitLimitUnlocked,
                         maxHabitsAllowed = progressStats.maxHabitsAllowed,
+                        isLoading = isLoading,
                         onHabitClick = { habitId -> habitViewModel.selectHabit(habitId) },
                         onAddHabitClick = { habitViewModel.openAddHabit() },
                         onEditHabitClick = { h -> habitViewModel.openEditHabit(h) },
@@ -196,6 +223,8 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                     3 -> ProfileScreen(
                         userName = userName,
                         userProfile = userProfile,
+                        appearanceMode = appearanceMode,
+                        onUpdateAppearanceMode = { mode -> habitViewModel.updateAppearanceMode(mode) },
                         hasNotificationPermission = hasNotificationPermission,
                         onRequestNotificationPermission = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -210,6 +239,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         onSyncAccount = { email, key -> habitViewModel.syncAccountData(email, key) },
                         onExportBackup = { cb -> habitViewModel.exportBackupJson(cb) },
                         onImportBackup = { json -> habitViewModel.importBackupJson(json) },
+                        onNotifyBackupMessage = { msg, isErr -> habitViewModel.notifyBackupMessage(msg, isErr) },
                         onResetAllData = { habitViewModel.resetAllData() },
                         currentStreak = progressStats.currentStreakDays,
                         completionRate = progressStats.completionRatePercent,

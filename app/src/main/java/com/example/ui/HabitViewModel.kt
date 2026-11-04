@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.model.AppearanceMode
 import com.example.data.model.CategoryEntity
 import com.example.data.model.CompletionRateFilter
 import com.example.data.model.FeedbackType
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -31,6 +33,14 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
     val repository = HabitRepository(database.habitDao(), viewModelScope, application)
+
+    // Loading state initialized to true before data retrieval; set to false only after habits and active day stats are populated
+    private val _isLoading = MutableStateFlow(true)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
+    // Appearance mode state (Black & White vs System Wallpaper)
+    private val _appearanceMode = MutableStateFlow(repository.backupManager.getAppearanceMode())
+    val appearanceMode: StateFlow<AppearanceMode> = _appearanceMode.asStateFlow()
 
     // Navigation state: 0 = Today, 1 = Progress, 2 = Habits, 3 = Profile
     private val _selectedTab = MutableStateFlow(0)
@@ -68,7 +78,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         .map { it ?: UserProfileEntity() }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = UserProfileEntity()
         )
 
@@ -76,37 +86,45 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         .map { it.userName.ifBlank { "Mansoor" } }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = "Mansoor"
         )
 
-    val todayHabits: StateFlow<List<HabitWithLog>> = repository.getTodayHabits()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    private val _todayHabits = MutableStateFlow<List<HabitWithLog>>(emptyList())
+    val todayHabits: StateFlow<List<HabitWithLog>> = _todayHabits.asStateFlow()
 
-    val progressStats: StateFlow<ProgressStats> = repository.getProgressStats()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = ProgressStats()
-        )
+    private val _progressStats = MutableStateFlow(ProgressStats())
+    val progressStats: StateFlow<ProgressStats> = _progressStats.asStateFlow()
 
     val allHabits: StateFlow<List<HabitEntity>> = repository.allHabits
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
 
     val allCategories: StateFlow<List<CategoryEntity>> = repository.allCategories
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
+
+    init {
+        viewModelScope.launch {
+            repository.isInitialLoadComplete.first { it }
+            combine(
+                repository.getTodayHabits(),
+                repository.getProgressStats()
+            ) { habits, stats ->
+                habits to stats
+            }.collect { (habits, stats) ->
+                _todayHabits.value = habits
+                _progressStats.value = stats
+                _isLoading.value = false
+            }
+        }
+    }
 
     val selectedDateHabits: StateFlow<List<HabitWithLog>> = _selectedCalendarDate
         .flatMapLatest { dateStr -> repository.getHabitsForDate(dateStr) }
@@ -417,6 +435,20 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateAppearanceMode(mode: AppearanceMode) {
+        repository.backupManager.setAppearanceMode(mode)
+        _appearanceMode.value = mode
+        postSuccess("Appearance set to ${mode.label}.")
+    }
+
+    fun notifyBackupMessage(message: String, isError: Boolean = false) {
+        if (isError) {
+            postError(message)
+        } else {
+            postSuccess(message)
+        }
+    }
+
     fun exportBackupJson(onResult: (String) -> Unit) {
         viewModelScope.launch {
             repository.backupManager.createSnapshotJson().onSuccess { json ->
@@ -431,7 +463,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun importBackupJson(jsonString: String) {
         viewModelScope.launch {
             repository.backupManager.restoreFromSnapshotJson(jsonString).onSuccess { count ->
-                postSuccess("Successfully recovered $count habits and completion history!")
+                _appearanceMode.value = repository.backupManager.getAppearanceMode()
+                postSuccess("Successfully recovered $count habits, history, and settings!")
             }.onFailure { err ->
                 postError("Backup recovery failed: ${err.localizedMessage ?: "Invalid backup format"}") {
                     importBackupJson(jsonString)

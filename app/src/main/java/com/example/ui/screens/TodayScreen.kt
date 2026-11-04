@@ -82,6 +82,7 @@ fun TodayScreen(
     userProfile: UserProfileEntity = UserProfileEntity(),
     todayHabits: List<HabitWithLog>,
     progressStats: ProgressStats = ProgressStats(),
+    isLoading: Boolean = false,
     onToggleHabit: (Long) -> Unit,
     onHabitClick: (Long) -> Unit,
     onAddHabitClick: () -> Unit,
@@ -109,6 +110,16 @@ fun TodayScreen(
     }
 
     val showMorningBanner = userProfile.morningBannerDismissedDate != todayDateKey
+
+    if (isLoading) {
+        TodayLoadingSkeleton(
+            greeting = greeting,
+            userName = userName,
+            onSettingsClick = onSettingsClick,
+            modifier = modifier
+        )
+        return
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -465,8 +476,8 @@ fun TodayScreen(
                 }
             }
 
-            // Empty state when no habits exist
-            if (todayHabits.isEmpty()) {
+            // Empty state when no habits exist (never rendered while isLoading is true)
+            if (!isLoading && todayHabits.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -540,7 +551,7 @@ fun TodayScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically
                     ) {
                         HabitIconBadge(
                             iconName = habit.iconName,
@@ -668,6 +679,168 @@ fun TodayScreen(
 
             item {
                 Spacer(modifier = Modifier.height(40.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayLoadingSkeleton(
+    greeting: String,
+    userName: String,
+    onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("today_loading_skeleton"),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val isWideScreen = maxWidth >= 680.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
+                .padding(horizontal = if (isWideScreen) 28.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = greeting,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MonoGrayMedium
+                    )
+                    Text(
+                        text = userName,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MonoBlack
+                    )
+                }
+
+                IconButton(
+                    onClick = onSettingsClick,
+                    modifier = Modifier.testTag("settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = MonoBlack,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            // Progress Card Skeleton
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                border = BorderStroke(1.dp, MonoBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(90.dp)
+                            .clip(RoundedCornerShape(45.dp))
+                            .background(MonoSurfaceVariant)
+                    )
+                    Spacer(modifier = Modifier.width(18.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(130.dp)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MonoSurfaceVariant)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MonoSurfaceVariant)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(MonoSurfaceVariant)
+                        )
+                    }
+                }
+            }
+
+            // Habit Cards Skeleton (3 placeholder rows)
+            repeat(3) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                    border = BorderStroke(1.dp, MonoBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MonoSurfaceVariant)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.55f)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MonoSurfaceVariant)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.35f)
+                                    .height(10.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(MonoSurfaceVariant)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MonoSurfaceVariant)
+                        )
+                    }
+                }
             }
         }
     }

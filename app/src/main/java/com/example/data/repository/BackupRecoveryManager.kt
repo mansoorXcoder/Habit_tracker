@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.util.Base64
 import com.example.data.db.HabitDao
+import com.example.data.model.AppearanceMode
 import com.example.data.model.CategoryEntity
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
@@ -38,6 +39,7 @@ class BackupRecoveryManager(
         private const val KEY_ACCOUNT_SNAPSHOT_PREFIX = "account_snapshot_enc_"
         private const val KEY_ACCOUNT_PASSKEY_HASH_PREFIX = "account_passkey_hash_"
         private const val KEY_FALLBACK_AES_SECRET = "local_keystore_fallback_secret"
+        private const val KEY_APPEARANCE_MODE = "appearance_mode"
         private const val BACKUP_FILE_NAME = "habitflow_recovery_snapshot.json"
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -103,6 +105,25 @@ class BackupRecoveryManager(
         }
     }
 
+    fun getAppearanceMode(): AppearanceMode {
+        val ctx = context ?: return AppearanceMode.BLACK_AND_WHITE
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            AppearanceMode.fromId(prefs.getString(KEY_APPEARANCE_MODE, AppearanceMode.BLACK_AND_WHITE.id))
+        } catch (_: Exception) {
+            AppearanceMode.BLACK_AND_WHITE
+        }
+    }
+
+    fun setAppearanceMode(mode: AppearanceMode) {
+        val ctx = context ?: return
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_APPEARANCE_MODE, mode.id).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     /**
      * Generates a portable JSON backup snapshot.
      * Security (SEC-01 & SEC-05): `syncKey` is strictly excluded from exported JSON payloads.
@@ -113,6 +134,7 @@ class BackupRecoveryManager(
             val categories = dao.getAllCategoriesSync()
             val habits = dao.getAllHabitsList()
             val logs = dao.getAllLogsSync()
+            val appearanceMode = getAppearanceMode()
 
             val root = JSONObject()
             root.put("version", 3)
@@ -134,6 +156,23 @@ class BackupRecoveryManager(
                 put("lastSyncedAt", System.currentTimeMillis())
             }
             root.put("profile", profileObj)
+
+            val settingsObj = JSONObject().apply {
+                put("appearanceMode", appearanceMode.id)
+                put("morningReminderEnabled", profile.morningReminderEnabled)
+                put("morningReminderTime", profile.morningReminderTime)
+                put("customMorningMessage", profile.customMorningMessage.take(HabitRepository.MAX_SUBTITLE_LENGTH))
+            }
+            root.put("settings", settingsObj)
+
+            val statsObj = JSONObject().apply {
+                put("totalHabits", habits.size)
+                put("totalCompletions", logs.count { it.completed })
+                put("livesCount", profile.livesCount)
+                put("maxLivesCount", profile.maxLivesCount)
+                put("rewardedMilestonesCount", profile.getRewardedMilestones().size)
+            }
+            root.put("statistics", statsObj)
 
             val catArray = JSONArray()
             categories.forEach { cat ->
@@ -189,11 +228,35 @@ class BackupRecoveryManager(
 
     suspend fun restoreFromSnapshotJson(jsonString: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            require(jsonString.isNotBlank()) { "Backup data is empty." }
-            require(jsonString.length <= 2_000_000) { "Backup snapshot exceeds maximum allowed size." }
-            val root = JSONObject(jsonString)
+            val trimmed = jsonString.trim()
+            require(trimmed.isNotBlank()) { "Backup data is empty." }
+            require(trimmed.length <= 2_000_000) { "Backup snapshot exceeds maximum allowed size." }
+            val root = try {
+                JSONObject(trimmed)
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Invalid backup file: not a valid JSON object.", e)
+            }
 
+            val hasHabitsArray = root.has("habits") && root.optJSONArray("habits") != null
+            val hasProfileObject = root.has("profile") && root.optJSONObject("profile") != null
+            require(hasHabitsArray || hasProfileObject) {
+                "Invalid backup file: missing required HabitFlow backup data ('habits' or 'profile')."
+            }
+            if (root.has("habits")) {
+                require(root.optJSONArray("habits") != null) { "Invalid backup file: 'habits' must be an array." }
+            }
+            if (root.has("logs")) {
+                require(root.optJSONArray("logs") != null) { "Invalid backup file: 'logs' must be an array." }
+            }
+
+            val settingsObj = root.optJSONObject("settings")
             val profileObj = root.optJSONObject("profile")
+            val importedAppearance = settingsObj?.optString("appearanceMode", "")
+                ?.ifBlank { profileObj?.optString("appearanceMode", "") ?: "" }
+            if (!importedAppearance.isNullOrBlank()) {
+                setAppearanceMode(AppearanceMode.fromId(importedAppearance))
+            }
+
             val existingProfile = dao.getUserProfileSync() ?: UserProfileEntity()
             val restoredProfile = if (profileObj != null) {
                 existingProfile.copy(
@@ -212,11 +275,18 @@ class BackupRecoveryManager(
                         .coerceIn(1, 99),
                     rewardedMilestonesCsv = profileObj.optString("rewardedMilestonesCsv", "").take(2000),
                     consumedLifeDatesCsv = profileObj.optString("consumedLifeDatesCsv", "").take(2000),
-                    morningReminderEnabled = profileObj.optBoolean("morningReminderEnabled", true),
-                    morningReminderTime = profileObj.optString("morningReminderTime", "8:00 AM").take(20),
+                    morningReminderEnabled = profileObj.optBoolean(
+                        "morningReminderEnabled",
+                        settingsObj?.optBoolean("morningReminderEnabled", true) ?: true
+                    ),
+                    morningReminderTime = profileObj.optString(
+                        "morningReminderTime",
+                        settingsObj?.optString("morningReminderTime", "8:00 AM") ?: "8:00 AM"
+                    ).take(20),
                     customMorningMessage = profileObj.optString(
                         "customMorningMessage",
-                        existingProfile.customMorningMessage
+                        settingsObj?.optString("customMorningMessage", existingProfile.customMorningMessage)
+                            ?: existingProfile.customMorningMessage
                     ).take(HabitRepository.MAX_SUBTITLE_LENGTH),
                     hasSeededInitialData = true,
                     lastSyncedAt = System.currentTimeMillis(),

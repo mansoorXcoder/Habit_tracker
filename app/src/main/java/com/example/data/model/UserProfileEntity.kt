@@ -39,3 +39,14 @@ data class UserProfileEntity(
     fun getConsumedLifeDates(): Set<String> =
         consumedLifeDatesCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 }
+
+enum class AppearanceMode(val id: String, val label: String) {
+    BLACK_AND_WHITE("BLACK_AND_WHITE", "Black & White"),
+    SYSTEM_WALLPAPER("SYSTEM_WALLPAPER", "System Wallpaper");
+
+    companion object {
+        fun fromId(id: String?): AppearanceMode =
+            entries.find { it.id.equals(id?.trim(), ignoreCase = true) } ?: BLACK_AND_WHITE
+    }
+}
+

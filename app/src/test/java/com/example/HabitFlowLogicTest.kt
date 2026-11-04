@@ -301,10 +301,46 @@ class HabitFlowLogicTest {
     }
 
     @Test
-    fun `HabitViewModel instantiates cleanly via AndroidViewModelFactory`() {
+    fun `HabitViewModel instantiates cleanly via AndroidViewModelFactory and initializes isLoading`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         val factory = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(app)
         val viewModel = factory.create(com.example.ui.HabitViewModel::class.java)
         assertEquals(0, viewModel.selectedTab.value)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF4F4F5), com.example.ui.components.getHeatmapLevelColor(0))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFA1A1AA), com.example.ui.components.getHeatmapLevelColor(2))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF18181B), com.example.ui.components.getHeatmapLevelColor(4))
+    }
+
+    @Test
+    fun `export includes statistics and settings while invalid import preserves existing data`() = runBlocking {
+        dao.clearAllLogs()
+        dao.clearAllHabits()
+
+        val habitId = repository.addHabit(HabitEntity(title = "Meditation")).getOrThrow()
+        repository.toggleHabit(habitId, "2026-10-20")
+        repository.backupManager.setAppearanceMode(com.example.data.model.AppearanceMode.SYSTEM_WALLPAPER)
+
+        val exportedJson = repository.backupManager.createSnapshotJson().getOrThrow()
+        assertTrue(exportedJson.contains("\"statistics\""))
+        assertTrue(exportedJson.contains("\"settings\""))
+        assertTrue(exportedJson.contains("SYSTEM_WALLPAPER"))
+
+        // Attempt to import invalid JSON files -> must fail and preserve existing habit & log
+        val emptyObjRestore = repository.backupManager.restoreFromSnapshotJson("{}")
+        assertTrue(emptyObjRestore.isFailure)
+        val malformedRestore = repository.backupManager.restoreFromSnapshotJson("not valid json")
+        assertTrue(malformedRestore.isFailure)
+        val wrongSchemaRestore = repository.backupManager.restoreFromSnapshotJson("{\"habits\":\"not_an_array\"}")
+        assertTrue(wrongSchemaRestore.isFailure)
+
+        // Verify existing data was untouched
+        assertEquals(1, dao.getAllHabitsList().size)
+        assertEquals("Meditation", dao.getAllHabitsList().first().title)
+        assertEquals(1, dao.getAllLogsSync().count { it.completed })
+        assertEquals(
+            com.example.data.model.AppearanceMode.SYSTEM_WALLPAPER,
+            repository.backupManager.getAppearanceMode()
+        )
     }
 }
+

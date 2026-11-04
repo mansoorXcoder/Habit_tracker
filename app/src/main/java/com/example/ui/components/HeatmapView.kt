@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -55,6 +57,19 @@ import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
 
+private val OverflowDayBg = Color(0xFFFAFAFA)
+private val OverflowDayText = Color(0xFFA1A1AA)
+private val OverflowDayBorder = Color(0xFFF4F4F5)
+
+private val CurrentMonthBorder = Color(0xFFE4E4E7)
+private val PastLightFillText = Color(0xFF09090B)
+private val PastDarkFillText = Color(0xFFFFFFFF)
+
+private val TodayOutlineBlack = Color(0xFF000000)
+private val TodayLightFill = Color(0xFFF4F4F5)
+private val FutureDayBg = Color(0xFFFFFFFF)
+private val FutureDayText = Color(0xFF71717A)
+
 fun getHeatmapLevelColor(level: Int): Color = when (level) {
     1 -> Heatmap1
     2 -> Heatmap2
@@ -71,9 +86,9 @@ fun HeatmapView(
     isNewUser: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    // New users initially see the current month's calendar heatmap
-    var showMonthCalendar by remember(isNewUser) {
-        mutableStateOf(isNewUser && currentMonthCells.isNotEmpty())
+    // Show the current month's calendar heatmap by default when cells are available
+    var showMonthCalendar by remember(currentMonthCells.isNotEmpty()) {
+        mutableStateOf(currentMonthCells.isNotEmpty())
     }
     var selectedCellSummary by remember { mutableStateOf<String?>(null) }
 
@@ -230,7 +245,7 @@ fun HeatmapView(
                             modifier = Modifier
                                 .size(9.dp)
                                 .background(color, RoundedCornerShape(2.dp))
-                                .border(BorderStroke(0.5.dp, MonoBorder), RoundedCornerShape(2.dp))
+                                .border(BorderStroke(0.5.dp, CurrentMonthBorder), RoundedCornerShape(2.dp))
                         )
                     }
                     Text(text = "100%", fontSize = 9.sp, color = MonoGrayMedium)
@@ -285,9 +300,14 @@ private fun CurrentMonthHeatmapGrid(
                     if (cell == null) {
                         Spacer(modifier = Modifier.weight(1f).height(34.dp))
                     } else {
+                        // A. Overflow / Adjacent Month Days
+                        // B. Current Month – Past / Completed Days (0% = #F4F4F5, 50% = #A1A1AA, 100% = #18181B)
+                        // C. Running / Today's Date (clean white or light fill, 2dp black border, extra bold, dot indicator)
+                        // D. Future Days (pure white #FFFFFF, text #71717A, border #E4E4E7)
                         val targetBg = when {
-                            !cell.isCurrentMonth -> MonoSurfaceVariant.copy(alpha = 0.45f)
-                            cell.isFuture -> MonoSurfaceVariant
+                            !cell.isCurrentMonth -> OverflowDayBg
+                            cell.isToday -> if (cell.completedCount > 0) TodayLightFill else MonoWhite
+                            cell.isFuture -> FutureDayBg
                             else -> getHeatmapLevelColor(cell.level)
                         }
                         val animatedBg by animateColorAsState(
@@ -296,35 +316,56 @@ private fun CurrentMonthHeatmapGrid(
                             label = "month_cell_bg"
                         )
                         val textColor = when {
-                            !cell.isCurrentMonth -> MonoGrayLight
-                            cell.level >= 3 && !cell.isFuture -> MonoWhite
-                            else -> MonoBlack
+                            !cell.isCurrentMonth -> OverflowDayText
+                            cell.isToday -> PastLightFillText
+                            cell.isFuture -> FutureDayText
+                            cell.level >= 3 -> PastDarkFillText
+                            else -> PastLightFillText
                         }
                         val borderColor = when {
-                            cell.isToday -> MonoBlack
-                            else -> MonoBorder
+                            !cell.isCurrentMonth -> OverflowDayBorder
+                            cell.isToday -> TodayOutlineBlack
+                            else -> CurrentMonthBorder
                         }
-                        val borderWidth = if (cell.isToday) 1.8.dp else 0.8.dp
+                        val borderWidth = if (cell.isToday && cell.isCurrentMonth) 2.dp else 1.dp
+                        val cellFontWeight = when {
+                            cell.isToday && cell.isCurrentMonth -> FontWeight.Black
+                            !cell.isCurrentMonth -> FontWeight.Medium
+                            cell.level >= 3 && !cell.isFuture -> FontWeight.Bold
+                            else -> FontWeight.Medium
+                        }
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
+                                .alpha(if (!cell.isCurrentMonth) 0.5f else 1f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(animatedBg)
                                 .border(BorderStroke(borderWidth, borderColor), RoundedCornerShape(8.dp))
-                                .clickable { onCellClick(cell) }
+                                .clickable(enabled = cell.isCurrentMonth) { onCellClick(cell) }
                                 .testTag("heatmap_day_${cell.dateString}"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
                                 Text(
                                     text = "${cell.dayOfMonth}",
                                     fontSize = 11.sp,
-                                    fontWeight = if (cell.isToday || cell.level >= 3) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = cellFontWeight,
                                     color = textColor
                                 )
-                                if (cell.isCurrentMonth && !cell.isFuture && cell.completedCount > 0) {
+                                if (cell.isCurrentMonth && cell.isToday) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .background(PastLightFillText, CircleShape)
+                                            .testTag("today_dot_indicator")
+                                    )
+                                } else if (cell.isCurrentMonth && !cell.isFuture && cell.completedCount > 0) {
                                     Text(
                                         text = "${cell.completedCount}/${cell.scheduledCount}",
                                         fontSize = 7.sp,

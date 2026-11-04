@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,15 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,10 +60,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AppearanceMode
 import com.example.data.model.UserProfileEntity
 import com.example.ui.components.CustomTimePickerDialog
 import com.example.ui.theme.AccentHeart
@@ -67,6 +78,7 @@ import com.example.ui.theme.MonoGrayLight
 import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +87,8 @@ import java.util.Locale
 fun ProfileScreen(
     userName: String,
     userProfile: UserProfileEntity = UserProfileEntity(),
+    appearanceMode: AppearanceMode = AppearanceMode.BLACK_AND_WHITE,
+    onUpdateAppearanceMode: (AppearanceMode) -> Unit = {},
     hasNotificationPermission: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     onUpdateUserName: (String) -> Unit,
@@ -83,6 +97,7 @@ fun ProfileScreen(
     onSyncAccount: (String, String) -> Unit = { _, _ -> },
     onExportBackup: ((String) -> Unit) -> Unit = {},
     onImportBackup: (String) -> Unit = {},
+    onNotifyBackupMessage: (String, Boolean) -> Unit = { _, _ -> },
     onResetAllData: () -> Unit,
     currentStreak: Int,
     completionRate: Int,
@@ -91,6 +106,9 @@ fun ProfileScreen(
     perfectDaysCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
     var showEditNameDialog by remember { mutableStateOf(false) }
     var tempName by remember(userName) { mutableStateOf(userName) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
@@ -113,6 +131,61 @@ fun ProfileScreen(
     var exportedJsonText by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importJsonInput by remember { mutableStateOf("") }
+    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
+    val exportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val payload = exportedJsonText
+            if (!payload.isNullOrBlank()) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open file output stream.")
+                }.onSuccess {
+                    onNotifyBackupMessage("Backup file exported successfully.", false)
+                }.onFailure { err ->
+                    onNotifyBackupMessage("Failed to save backup file: ${err.localizedMessage ?: "Write error"}", true)
+                }
+            }
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: error("Unable to read selected file.")
+                val trimmed = content.trim()
+                require(trimmed.isNotBlank()) { "Selected backup file is empty." }
+                val root = try {
+                    JSONObject(trimmed)
+                } catch (e: Exception) {
+                    throw IllegalArgumentException("Selected file is not a valid JSON backup.")
+                }
+                val hasValidSections = (root.has("habits") && root.optJSONArray("habits") != null) ||
+                    (root.has("profile") && root.optJSONObject("profile") != null)
+                require(hasValidSections) {
+                    "Invalid backup file: missing HabitFlow habits or profile data."
+                }
+                trimmed
+            }.onSuccess { validJson ->
+                importJsonInput = validJson
+                showImportDialog = false
+                if (totalHabits > 0) {
+                    pendingImportJson = validJson
+                } else {
+                    onImportBackup(validJson)
+                }
+            }.onFailure { err ->
+                onNotifyBackupMessage(err.localizedMessage ?: "Invalid backup file.", true)
+            }
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -578,6 +651,153 @@ fun ProfileScreen(
                 }
             }
 
+            // Appearance Settings Card
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("appearance_settings_card"),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                    border = BorderStroke(1.dp, MonoBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Appearance",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MonoBlack
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Choose your preferred visual background style",
+                            fontSize = 11.sp,
+                            color = MonoGrayMedium
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val isBwSelected = appearanceMode == AppearanceMode.BLACK_AND_WHITE
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isBwSelected) MonoSurfaceVariant else MonoWhite)
+                                .border(
+                                    BorderStroke(if (isBwSelected) 1.5.dp else 1.dp, if (isBwSelected) MonoBlack else MonoBorder),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onUpdateAppearanceMode(AppearanceMode.BLACK_AND_WHITE) }
+                                .padding(14.dp)
+                                .testTag("appearance_bw_option"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MonoBlack),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Contrast,
+                                        contentDescription = null,
+                                        tint = MonoWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Black & White",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MonoBlack
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Minimal monochrome theme with black, white, and grayscale colors",
+                                        fontSize = 11.sp,
+                                        color = MonoGrayMedium
+                                    )
+                                }
+                            }
+                            if (isBwSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val isWallpaperSelected = appearanceMode == AppearanceMode.SYSTEM_WALLPAPER
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isWallpaperSelected) MonoSurfaceVariant else MonoWhite)
+                                .border(
+                                    BorderStroke(if (isWallpaperSelected) 1.5.dp else 1.dp, if (isWallpaperSelected) MonoBlack else MonoBorder),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onUpdateAppearanceMode(AppearanceMode.SYSTEM_WALLPAPER) }
+                                .padding(14.dp)
+                                .testTag("appearance_wallpaper_option"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MonoSurfaceVariant)
+                                        .border(BorderStroke(1.dp, MonoBorder), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Wallpaper,
+                                        contentDescription = null,
+                                        tint = MonoBlack,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "System Wallpaper",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MonoBlack
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Use your device's system wallpaper as the app background",
+                                        fontSize = 11.sp,
+                                        color = MonoGrayMedium
+                                    )
+                                }
+                            }
+                            if (isWallpaperSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Reset Card
             item {
                 Card(
@@ -707,7 +927,7 @@ fun ProfileScreen(
             text = {
                 Column {
                     Text(
-                        "Copy this recovery snapshot to restore your habits, streaks, and settings on any device:",
+                        "Download as a backup file or copy this recovery snapshot to restore your habits, completion history, statistics, and settings on any device:",
                         fontSize = 12.sp,
                         color = MonoGrayMedium
                     )
@@ -719,6 +939,44 @@ fun ProfileScreen(
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                exportFileLauncher.launch("habitflow_backup.json")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("download_backup_file_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MonoBorder)
+                        ) {
+                            Icon(imageVector = Icons.Default.SaveAlt, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Save File", color = MonoBlack, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val text = exportedJsonText ?: ""
+                                if (text.isNotBlank()) {
+                                    clipboardManager.setText(AnnotatedString(text))
+                                    onNotifyBackupMessage("Backup JSON copied to clipboard.", false)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("copy_backup_json_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MonoBorder)
+                        ) {
+                            Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Copy JSON", color = MonoBlack, fontSize = 11.sp)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -740,10 +998,25 @@ fun ProfileScreen(
             text = {
                 Column {
                     Text(
-                        "Paste your HabitFlow backup JSON below to restore your habits, history, streaks, and settings:",
+                        "Select a previously exported backup file or paste your HabitFlow backup JSON below:",
                         fontSize = 12.sp,
                         color = MonoGrayMedium
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("import_backup_file_button"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MonoBorder)
+                    ) {
+                        Icon(imageVector = Icons.Default.FileOpen, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Choose Backup File (.json)", color = MonoBlack, fontSize = 12.sp)
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = importJsonInput,
@@ -757,9 +1030,27 @@ fun ProfileScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (importJsonInput.isNotBlank()) {
-                            onImportBackup(importJsonInput.trim())
+                        val trimmed = importJsonInput.trim()
+                        if (trimmed.isBlank()) {
+                            onNotifyBackupMessage("Please select a backup file or paste backup JSON.", true)
+                            return@Button
+                        }
+                        val validJson = runCatching {
+                            val root = JSONObject(trimmed)
+                            val ok = (root.has("habits") && root.optJSONArray("habits") != null) ||
+                                (root.has("profile") && root.optJSONObject("profile") != null)
+                            require(ok) { "Invalid backup data: missing HabitFlow habits or profile sections." }
+                            trimmed
+                        }
+                        validJson.onSuccess { payload ->
                             showImportDialog = false
+                            if (totalHabits > 0) {
+                                pendingImportJson = payload
+                            } else {
+                                onImportBackup(payload)
+                            }
+                        }.onFailure {
+                            onNotifyBackupMessage("Invalid backup format. Existing data was preserved.", true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
@@ -770,6 +1061,41 @@ fun ProfileScreen(
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
                     Text("Cancel", color = MonoBlack)
+                }
+            }
+        )
+    }
+
+    // Explicit Confirmation Dialog before replacing existing data on Import
+    if (pendingImportJson != null) {
+        AlertDialog(
+            onDismissRequest = { pendingImportJson = null },
+            title = { Text("Replace Existing Data?", fontWeight = FontWeight.Bold, color = MonoBlack) },
+            text = {
+                Text(
+                    "You currently have $totalHabits active habit(s). Restoring this backup will replace your current habits, completion history, streaks, and settings with the imported backup.\n\nDo you want to continue?",
+                    fontSize = 13.sp,
+                    color = MonoBlack
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val payload = pendingImportJson
+                        pendingImportJson = null
+                        if (!payload.isNullOrBlank()) {
+                            onImportBackup(payload)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_replace_backup_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
+                ) {
+                    Text("Confirm & Replace", color = MonoWhite)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportJson = null }) {
+                    Text("Keep Existing Data", color = MonoBlack)
                 }
             }
         )

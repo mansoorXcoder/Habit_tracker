@@ -74,6 +74,7 @@ fun HabitsListScreen(
     categories: List<CategoryEntity>,
     isHabitLimitUnlocked: Boolean = true,
     maxHabitsAllowed: Int = 10,
+    isLoading: Boolean = false,
     onHabitClick: (Long) -> Unit,
     onAddHabitClick: () -> Unit,
     onEditHabitClick: (HabitEntity) -> Unit,
@@ -224,7 +225,7 @@ fun HabitsListScreen(
             }
 
             // Empty State
-            if (filteredHabits.isEmpty()) {
+            if (!isLoading && filteredHabits.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),

@@ -54,11 +54,11 @@ val CatLifestyleBg = CatNeutralBg
 val CatLifestyleText = CatNeutralText
 
 // 5 Consistent Heatmap Intensity Levels (0%, 1-39%, 40-69%, 70-99% Streak, 100% Perfect)
-val Heatmap0 = Color(0xFFECECEF) // 0% - None
-val Heatmap1 = Color(0xFFC4C4CC) // 1-39% - Low
-val Heatmap2 = Color(0xFF8A8A96) // 40-69% - Moderate
-val Heatmap3 = Color(0xFF3F3F46) // 70-99% - Streak Qualified
-val Heatmap4 = Color(0xFF09090B) // 100% - Perfect Day
+val Heatmap0 = Color(0xFFF4F4F5) // 0% - None
+val Heatmap1 = Color(0xFFD4D4D8) // 1-39% - Low
+val Heatmap2 = Color(0xFFA1A1AA) // 40-69% (~50%) - Moderate
+val Heatmap3 = Color(0xFF52525B) // 70-99% - Streak Qualified
+val Heatmap4 = Color(0xFF18181B) // 100% - Perfect Day
 
 // Dark Mode Palette
 val HabitGreenPrimaryDark = MonoWhite
