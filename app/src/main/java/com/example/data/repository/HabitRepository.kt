@@ -121,15 +121,18 @@ class HabitRepository(
 
     fun getTodayHabits(): Flow<List<HabitWithLog>> = getHabitsForDate(getTodayDateString())
 
-    fun getProgressStats(referenceDate: Date = Date()): Flow<ProgressStats> {
+    fun getProgressStats(
+        heartsEnabledFlow: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true),
+        referenceDate: Date = Date()
+    ): Flow<ProgressStats> {
         return combine(
             habitDao.getAllHabits(),
             habitDao.getAllLogs(),
-            habitDao.getUserProfile()
-        ) { habits, allLogs, profile ->
+            habitDao.getUserProfile(),
+            heartsEnabledFlow
+        ) { habits, allLogs, profile, heartsEnabled ->
             val effectiveProfile = profile ?: UserProfileEntity()
-            val stats = calculateDynamicProgressStats(habits, allLogs, effectiveProfile, referenceDate)
-            stats
+            calculateDynamicProgressStats(habits, allLogs, effectiveProfile, referenceDate, heartsEnabled)
         }
     }
 
@@ -215,7 +218,8 @@ class HabitRepository(
         habits: List<HabitEntity>,
         allLogs: List<HabitLogEntity>,
         profile: UserProfileEntity = UserProfileEntity(),
-        referenceDate: Date = Date()
+        referenceDate: Date = Date(),
+        heartsEnabled: Boolean = true
     ): ProgressStats {
         val df = newDateFormat()
         val dayFormat = newDayOfWeekFormat()
@@ -243,12 +247,15 @@ class HabitRepository(
             logsByDate = logsByDate,
             earliestLogByHabit = earliestLogByHabit,
             existingRewardedMilestones = profile.getRewardedMilestones(),
-            todayStr = todayStr
+            todayStr = todayStr,
+            heartsEnabled = heartsEnabled
         )
 
-        //Persist newly earned milestones or updated lives asynchronously if changed
-        if (streakEval.allRewardedMilestones != profile.getRewardedMilestones() ||
-            streakEval.livesRemaining != profile.livesCount
+        // Persist newly earned milestones or updated lives asynchronously only when Hearts system is active
+        if (heartsEnabled && (
+                streakEval.allRewardedMilestones != profile.getRewardedMilestones() ||
+                    streakEval.livesRemaining != profile.livesCount
+                )
         ) {
             scope.launch {
                 val latestProfile = habitDao.getUserProfileSync() ?: profile
@@ -394,7 +401,8 @@ class HabitRepository(
         logsByDate: Map<String, List<HabitLogEntity>>,
         earliestLogByHabit: Map<Long, String>,
         existingRewardedMilestones: Set<String>,
-        todayStr: String
+        todayStr: String,
+        heartsEnabled: Boolean = true
     ): StreakEvaluationResult {
         val df = newDateFormat()
         val rewardedMilestones = existingRewardedMilestones.toMutableSet()
@@ -474,7 +482,8 @@ class HabitRepository(
                         bestStreak = runningStreak
                     }
 
-                    if (consecutiveUnassisted > 0 &&
+                    if (heartsEnabled &&
+                        consecutiveUnassisted > 0 &&
                         consecutiveUnassisted % UserProfileEntity.STREAK_DAYS_FOR_LIFE_REWARD == 0
                     ) {
                         val milestoneKey = "period_${streakBlockStart}_m${consecutiveUnassisted}"
@@ -484,8 +493,8 @@ class HabitRepository(
                     // Missed day in the past after user started tracking
                     consecutiveUnassisted = 0
                     val availableLives = UserProfileEntity.INITIAL_LIVES_COUNT + rewardedMilestones.size - consumedDates.size
-                    if (runningStreak > 0 && availableLives > 0) {
-                        // Consume 1 recovery life to protect streak
+                    if (heartsEnabled && runningStreak > 0 && availableLives > 0) {
+                        // Consume 1 recovery life to protect streak when Hearts system is enabled
                         consumedDates.add(dStr)
                     } else {
                         runningStreak = 0
@@ -821,16 +830,48 @@ class HabitRepository(
                 )
             }
 
+            val nextOrderIndex = (currentHabits.maxOfOrNull { it.orderIndex } ?: -1) + 1
             val id = habitDao.insertHabit(
                 habit.copy(
                     title = cleanTitle,
                     subtitle = cleanSubtitle,
                     category = cleanCategory,
-                    goalDuration = cleanDuration
+                    goalDuration = cleanDuration,
+                    orderIndex = nextOrderIndex
                 )
             )
             backupManager.createSnapshotJson()
             id
+        }
+    }
+
+    suspend fun reorderHabits(orderedIds: List<Long>): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val currentHabits = habitDao.getAllHabitsList()
+            if (currentHabits.isEmpty()) return@runCatching
+            val habitById = currentHabits.associateBy { it.id }
+            val reordered = mutableListOf<HabitEntity>()
+            val seen = mutableSetOf<Long>()
+
+            orderedIds.forEach { id ->
+                val habit = habitById[id]
+                if (habit != null && seen.add(id)) {
+                    reordered.add(habit)
+                }
+            }
+            // Append any habits not explicitly included in orderedIds in their previous relative order
+            currentHabits.forEach { habit ->
+                if (seen.add(habit.id)) {
+                    reordered.add(habit)
+                }
+            }
+
+            val updated = reordered.mapIndexed { index, habit ->
+                habit.copy(orderIndex = index)
+            }
+            habitDao.updateHabits(updated)
+            backupManager.createSnapshotJson()
+            Unit
         }
     }
 
@@ -848,15 +889,17 @@ class HabitRepository(
                 throw IllegalArgumentException("Another habit named '$cleanTitle' already exists.")
             }
 
-            // Preserve original createdAt timestamp when editing an existing habit
+            // Preserve original createdAt timestamp and orderIndex when editing an existing habit
             val existing = habitDao.getHabitByIdSync(habit.id)
             val preservedCreatedAt = existing?.createdAt ?: habit.createdAt
+            val preservedOrderIndex = existing?.orderIndex ?: habit.orderIndex
             habitDao.updateHabit(
                 habit.copy(
                     title = cleanTitle,
                     subtitle = cleanSubtitle,
                     category = cleanCategory,
                     goalDuration = cleanDuration,
+                    orderIndex = preservedOrderIndex,
                     createdAt = preservedCreatedAt
                 )
             )

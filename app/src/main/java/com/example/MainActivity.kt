@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +35,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -67,6 +72,7 @@ import com.example.ui.screens.ProgressScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.AccentError
 import com.example.ui.theme.AccentErrorBg
+import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.HabitFlowTheme
 import com.example.ui.theme.MonoBackgroundLight
 import com.example.ui.theme.MonoBlack
@@ -77,7 +83,16 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         NotificationHelper.createNotificationChannel(this)
 
         setContent {
@@ -106,6 +121,12 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
 
     val isLoading by habitViewModel.isLoading.collectAsStateWithLifecycle()
     val appearanceMode by habitViewModel.appearanceMode.collectAsStateWithLifecycle()
+    val homeBackgroundConfig by habitViewModel.homeBackgroundConfig.collectAsStateWithLifecycle()
+    val heartsEnabled by habitViewModel.heartsEnabled.collectAsStateWithLifecycle()
+    val showHeartsOptInPrompt by habitViewModel.showHeartsOptInPrompt.collectAsStateWithLifecycle()
+    val logsEnabled by habitViewModel.logsEnabled.collectAsStateWithLifecycle()
+    val logLevel by habitViewModel.logLevel.collectAsStateWithLifecycle()
+    val logEntries by habitViewModel.logEntries.collectAsStateWithLifecycle()
     val selectedTab by habitViewModel.selectedTab.collectAsStateWithLifecycle()
     val selectedHabitId by habitViewModel.selectedHabitId.collectAsStateWithLifecycle()
     val userName by habitViewModel.userName.collectAsStateWithLifecycle()
@@ -130,7 +151,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
             window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.parseColor("#F5F6F8")))
+            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.parseColor("#FAFAFA")))
         }
     }
 
@@ -153,7 +174,9 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
 
     val isWallpaperActive = appearanceMode == AppearanceMode.SYSTEM_WALLPAPER
     val appContainerColor = if (isWallpaperActive) Color.Transparent else MonoBackgroundLight
-    val appBoxBgColor = if (isWallpaperActive) MonoBackgroundLight.copy(alpha = 0.72f) else MonoBackgroundLight
+    val appBoxBgColor = if (isWallpaperActive) MonoBackgroundLight.copy(alpha = 0.68f) else MonoBackgroundLight
+
+    val isHomeFullBleed = selectedHabitId == null && selectedTab == 0
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -163,7 +186,8 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                 selectedTab = if (selectedHabitId != null) 2 else selectedTab,
                 onTabSelected = { tabIndex ->
                     habitViewModel.selectTab(tabIndex)
-                }
+                },
+                isWallpaperActive = isWallpaperActive
             )
         }
     ) { innerPadding ->
@@ -172,7 +196,9 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                 .fillMaxSize()
                 .background(appBoxBgColor)
                 .padding(bottom = innerPadding.calculateBottomPadding())
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .then(
+                    if (isHomeFullBleed) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                )
         ) {
             if (selectedHabitId != null) {
                 val (habit, logs) = habitDetailPair
@@ -195,16 +221,19 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         userProfile = userProfile,
                         todayHabits = todayHabits,
                         progressStats = progressStats,
+                        homeBackgroundConfig = homeBackgroundConfig,
+                        isWallpaperActive = isWallpaperActive,
                         isLoading = isLoading,
+                        heartsEnabled = heartsEnabled,
                         onToggleHabit = { habitId -> habitViewModel.toggleHabitToday(habitId) },
                         onHabitClick = { habitId -> habitViewModel.selectHabit(habitId) },
                         onAddHabitClick = { habitViewModel.openAddHabit() },
-                        onSettingsClick = { habitViewModel.selectTab(3) },
-                        onDismissMorningBanner = { habitViewModel.dismissMorningBannerToday() }
+                        onSettingsClick = { habitViewModel.selectTab(3) }
                     )
                     1 -> ProgressScreen(
                         progressStats = progressStats,
                         selectedFilter = completionRateFilter,
+                        heartsEnabled = heartsEnabled,
                         onFilterSelected = { filter -> habitViewModel.selectCompletionRateFilter(filter) },
                         onNavigateToToday = { habitViewModel.selectTab(0) }
                     )
@@ -218,13 +247,20 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         onAddHabitClick = { habitViewModel.openAddHabit() },
                         onEditHabitClick = { h -> habitViewModel.openEditHabit(h) },
                         onDeleteHabitClick = { id -> habitViewModel.deleteHabit(id) },
-                        onAddCategoryClick = { name -> habitViewModel.addCustomCategory(name) }
+                        onAddCategoryClick = { name -> habitViewModel.addCustomCategory(name) },
+                        onReorderHabits = { orderedIds -> habitViewModel.reorderHabits(orderedIds) }
                     )
                     3 -> ProfileScreen(
                         userName = userName,
                         userProfile = userProfile,
                         appearanceMode = appearanceMode,
                         onUpdateAppearanceMode = { mode -> habitViewModel.updateAppearanceMode(mode) },
+                        homeBackgroundConfig = homeBackgroundConfig,
+                        onSelectBuiltInBackground = { preset -> habitViewModel.selectBuiltInBackground(preset) },
+                        onUploadCustomBackground = { uri -> habitViewModel.uploadCustomBackgroundImage(uri) },
+                        onUpdateBackgroundOpacity = { opacity -> habitViewModel.updateBackgroundOpacity(opacity) },
+                        onUpdateBackgroundGradient = { intensity -> habitViewModel.updateBackgroundGradientIntensity(intensity) },
+                        onResetHomeBackground = { habitViewModel.resetHomeBackground() },
                         hasNotificationPermission = hasNotificationPermission,
                         onRequestNotificationPermission = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -245,7 +281,16 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         completionRate = progressStats.completionRatePercent,
                         totalHabits = allHabits.size,
                         livesCount = progressStats.livesCount,
-                        perfectDaysCount = progressStats.perfectDaysCount
+                        perfectDaysCount = progressStats.perfectDaysCount,
+                        heartsEnabled = heartsEnabled,
+                        onSetHeartsEnabled = { enabled -> habitViewModel.setHeartsEnabled(enabled) },
+                        logsEnabled = logsEnabled,
+                        logLevel = logLevel,
+                        logEntries = logEntries,
+                        onToggleLogsEnabled = { enabled -> habitViewModel.setLogsEnabled(enabled) },
+                        onSelectLogLevel = { level -> habitViewModel.setLogLevel(level) },
+                        onExportLogsText = { habitViewModel.exportLogsText() },
+                        onClearLogs = { habitViewModel.clearLogs() }
                     )
                 }
             }
@@ -349,6 +394,54 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                 )
             },
             onDelete = { id -> habitViewModel.deleteHabit(id) }
+        )
+    }
+
+    // One-time prompt asking user whether they want to enable the Hearts system before activating it
+    if (!isLoading && showHeartsOptInPrompt) {
+        AlertDialog(
+            onDismissRequest = { habitViewModel.completeHeartsPrompt(false) },
+            containerColor = MonoWhite,
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = null,
+                    tint = AccentHeart,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Use the Hearts System?",
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
+                )
+            },
+            text = {
+                Text(
+                    text = "HabitFlow tracks your daily streaks automatically. Would you also like to enable Hearts (Recovery Lives)?\n\nWith Hearts enabled, you start with 10 lives that protect your streak if you miss a day, and earn +1 heart every 7 streak days. You can change this anytime in Settings.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = MonoBlack
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { habitViewModel.completeHeartsPrompt(true) },
+                    modifier = Modifier.testTag("hearts_prompt_enable_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
+                ) {
+                    Text("Enable Hearts", color = MonoWhite)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { habitViewModel.completeHeartsPrompt(false) },
+                    modifier = Modifier.testTag("hearts_prompt_decline_button")
+                ) {
+                    Text("Streaks Only", color = MonoBlack)
+                }
+            }
         )
     }
 }

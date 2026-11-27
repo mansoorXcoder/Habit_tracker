@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,8 +48,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -65,11 +66,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppearanceMode
+import com.example.data.model.BuiltInBackground
+import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.UserProfileEntity
+import com.example.data.repository.AppLogEntry
+import com.example.data.repository.AppLogLevel
 import com.example.ui.components.CustomTimePickerDialog
+import com.example.ui.components.HabitOutlinedTextField
+import com.example.ui.components.HomeBackgroundCustomizationSection
+import com.example.ui.components.LogsManagementSettingsCard
+import com.example.ui.components.StreaksHeartsSettingsCard
 import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.AccentHeartBg
 import com.example.ui.theme.MonoBlack
@@ -89,6 +100,12 @@ fun ProfileScreen(
     userProfile: UserProfileEntity = UserProfileEntity(),
     appearanceMode: AppearanceMode = AppearanceMode.BLACK_AND_WHITE,
     onUpdateAppearanceMode: (AppearanceMode) -> Unit = {},
+    homeBackgroundConfig: HomeBackgroundConfig = HomeBackgroundConfig.Default,
+    onSelectBuiltInBackground: (BuiltInBackground) -> Unit = {},
+    onUploadCustomBackground: (Uri) -> Unit = {},
+    onUpdateBackgroundOpacity: (Float) -> Unit = {},
+    onUpdateBackgroundGradient: (Float) -> Unit = {},
+    onResetHomeBackground: () -> Unit = {},
     hasNotificationPermission: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     onUpdateUserName: (String) -> Unit,
@@ -104,6 +121,15 @@ fun ProfileScreen(
     totalHabits: Int,
     livesCount: Int = userProfile.livesCount,
     perfectDaysCount: Int = 0,
+    heartsEnabled: Boolean = false,
+    onSetHeartsEnabled: (Boolean) -> Unit = {},
+    logsEnabled: Boolean = true,
+    logLevel: AppLogLevel = AppLogLevel.INFO,
+    logEntries: List<AppLogEntry> = emptyList(),
+    onToggleLogsEnabled: (Boolean) -> Unit = {},
+    onSelectLogLevel: (AppLogLevel) -> Unit = {},
+    onExportLogsText: () -> String = { "" },
+    onClearLogs: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -187,11 +213,38 @@ fun ProfileScreen(
         }
     }
 
+    val exportLogsFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            val payload = onExportLogsText()
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(payload.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open log file output stream.")
+            }.onSuccess {
+                onNotifyBackupMessage("Application logs exported successfully.", false)
+            }.onFailure { err ->
+                onNotifyBackupMessage("Failed to export logs: ${err.localizedMessage ?: "Write error"}", true)
+            }
+        }
+    }
+
+    // Zero-permission Android Photo Picker for custom Home background image upload
+    val pickBackgroundImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadCustomBackground(uri)
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         val isWideScreen = maxWidth >= 680.dp
+        val isCompactScreen = maxWidth < 380.dp
 
         LazyColumn(
             modifier = Modifier
@@ -242,13 +295,23 @@ fun ProfileScreen(
 
                         Spacer(modifier = Modifier.width(16.dp))
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = if (heartsEnabled) 8.dp else 0.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
                                     text = userName,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MonoBlack
+                                    color = MonoBlack,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
@@ -271,48 +334,75 @@ fun ProfileScreen(
                                     "Daily Habit Builder"
                                 },
                                 fontSize = 12.sp,
-                                color = MonoGrayMedium
+                                color = MonoGrayMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
-                        // Recovery Lives Pill
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AccentHeartBg)
-                                .border(BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("profile_lives_badge"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = null,
-                                tint = AccentHeart,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "$livesCount Lives",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack
-                            )
+                        // Recovery Lives Pill (only visible when Hearts system is enabled)
+                        if (heartsEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(AccentHeartBg)
+                                    .border(BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("profile_lives_badge"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Favorite,
+                                    contentDescription = null,
+                                    tint = AccentHeart,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "$livesCount Lives",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Highlights Card (Dynamic stats)
+            // Highlights Card (Responsive 2x2 grid on narrow screens, 4-column row on standard/wide)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
-                    StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
-                    StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
-                    StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
+                if (isCompactScreen) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                            StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
+                            StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                        StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
+                        StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
+                        StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
+                    }
                 }
             }
 
@@ -333,7 +423,12 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.NotificationsActive,
                                     contentDescription = null,
@@ -341,16 +436,18 @@ fun ProfileScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Morning Motivation & Reminder",
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MonoBlack
                                     )
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "Personalized daily morning notification",
                                         fontSize = 11.sp,
+                                        lineHeight = 15.sp,
                                         color = MonoGrayMedium
                                     )
                                 }
@@ -387,6 +484,7 @@ fun ProfileScreen(
                                 Text(
                                     text = "System notifications are turned off. In-app morning banner remains active.",
                                     fontSize = 11.sp,
+                                    lineHeight = 15.sp,
                                     color = MonoGrayMedium,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -412,7 +510,12 @@ fun ProfileScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.AccessTime,
                                     contentDescription = null,
@@ -446,24 +549,16 @@ fun ProfileScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        OutlinedTextField(
+                        HabitOutlinedTextField(
                             value = morningMessage,
                             onValueChange = { morningMessage = it },
-                            label = { Text("Custom Morning Message", fontSize = 11.sp) },
+                            label = "Custom Morning Message",
+                            placeholder = "Small steps every day build lasting habits",
                             singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("morning_message_input"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MonoBlack,
-                                unfocusedBorderColor = MonoBorder,
-                                focusedTextColor = MonoBlack,
-                                unfocusedTextColor = MonoBlack
-                            )
+                            testTagName = "morning_message_input"
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -477,9 +572,15 @@ fun ProfileScreen(
                                     .weight(1f)
                                     .testTag("save_morning_settings_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
+                                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
-                                Text("Save Reminder", color = MonoWhite, fontSize = 12.sp)
+                                Text(
+                                    text = "Save Reminder",
+                                    color = MonoWhite,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
                             }
 
                             OutlinedButton(
@@ -488,13 +589,28 @@ fun ProfileScreen(
                                     .weight(1f)
                                     .testTag("test_morning_notification_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder)
+                                border = BorderStroke(1.dp, MonoBorder),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
-                                Text("Test Alert", color = MonoBlack, fontSize = 12.sp)
+                                Text(
+                                    text = "Test Alert",
+                                    color = MonoBlack,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }
                 }
+            }
+
+            // Streaks & Hearts Settings Card
+            item {
+                StreaksHeartsSettingsCard(
+                    heartsEnabled = heartsEnabled,
+                    livesCount = livesCount,
+                    onSetHeartsEnabled = onSetHeartsEnabled
+                )
             }
 
             // Local Backup & Data Recovery Card (SEC-04: Clear local backup labeling & passkey protection)
@@ -509,7 +625,10 @@ fun ProfileScreen(
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.CloudSync,
                                 contentDescription = null,
@@ -517,16 +636,18 @@ fun ProfileScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Local Backup & Data Recovery",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MonoBlack
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Encrypted on-device profile backup & portable recovery snapshots",
                                     fontSize = 11.sp,
+                                    lineHeight = 15.sp,
                                     color = MonoGrayMedium
                                 )
                             }
@@ -546,51 +667,32 @@ fun ProfileScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        OutlinedTextField(
+                        HabitOutlinedTextField(
                             value = accountEmail,
                             onValueChange = { accountEmail = it },
-                            label = { Text("Account Email", fontSize = 11.sp) },
-                            placeholder = { Text("you@example.com", fontSize = 12.sp, color = MonoGrayLight) },
+                            label = "Account Email",
+                            placeholder = "you@example.com",
                             singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sync_email_input"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MonoBlack,
-                                unfocusedBorderColor = MonoBorder,
-                                focusedTextColor = MonoBlack,
-                                unfocusedTextColor = MonoBlack
-                            )
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        OutlinedTextField(
-                            value = syncKey,
-                            onValueChange = { syncKey = it },
-                            label = {
-                                Text(
-                                    if (userProfile.syncKey.isNotBlank()) "Recovery Passkey (Protected · enter to verify/update)"
-                                    else "Recovery Passkey (optional)",
-                                    fontSize = 11.sp
-                                )
-                            },
-                            placeholder = { Text("Enter secret passkey (stored as PBKDF2 hash)", fontSize = 12.sp, color = MonoGrayLight) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sync_key_input"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MonoBlack,
-                                unfocusedBorderColor = MonoBorder,
-                                focusedTextColor = MonoBlack,
-                                unfocusedTextColor = MonoBlack
-                            )
+                            testTagName = "sync_email_input"
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
+
+                        HabitOutlinedTextField(
+                            value = syncKey,
+                            onValueChange = { syncKey = it },
+                            label = "Recovery Passkey",
+                            placeholder = "Enter secret passkey",
+                            supportingText = if (userProfile.syncKey.isNotBlank()) {
+                                "Protected (PBKDF2 hash). Enter to verify or update."
+                            } else {
+                                "Optional. Stored securely as a PBKDF2 hash."
+                            },
+                            singleLine = true,
+                            testTagName = "sync_key_input"
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         Button(
                             onClick = {
@@ -601,11 +703,17 @@ fun ProfileScreen(
                                 .fillMaxWidth()
                                 .testTag("sync_account_button"),
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
+                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
                         ) {
                             Icon(imageVector = Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save & Recover Local Backup", color = MonoWhite, fontSize = 12.sp)
+                            Text(
+                                text = "Save & Recover Local Backup",
+                                color = MonoWhite,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -624,11 +732,18 @@ fun ProfileScreen(
                                     .weight(1f)
                                     .testTag("export_backup_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder)
+                                border = BorderStroke(1.dp, MonoBorder),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.SaveAlt, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Export Backup", color = MonoBlack, fontSize = 11.sp)
+                                Text(
+                                    text = "Export Backup",
+                                    color = MonoBlack,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
                             }
 
                             OutlinedButton(
@@ -640,11 +755,18 @@ fun ProfileScreen(
                                     .weight(1f)
                                     .testTag("import_backup_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder)
+                                border = BorderStroke(1.dp, MonoBorder),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.Restore, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Restore Snapshot", color = MonoBlack, fontSize = 11.sp)
+                                Text(
+                                    text = "Restore Snapshot",
+                                    color = MonoBlack,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
                             }
                         }
                     }
@@ -694,7 +816,12 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
@@ -710,7 +837,7 @@ fun ProfileScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Black & White",
                                         fontSize = 13.sp,
@@ -721,6 +848,7 @@ fun ProfileScreen(
                                     Text(
                                         text = "Minimal monochrome theme with black, white, and grayscale colors",
                                         fontSize = 11.sp,
+                                        lineHeight = 15.sp,
                                         color = MonoGrayMedium
                                     )
                                 }
@@ -753,7 +881,12 @@ fun ProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
@@ -770,7 +903,7 @@ fun ProfileScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "System Wallpaper",
                                         fontSize = 13.sp,
@@ -781,6 +914,7 @@ fun ProfileScreen(
                                     Text(
                                         text = "Use your device's system wallpaper as the app background",
                                         fontSize = 11.sp,
+                                        lineHeight = 15.sp,
                                         color = MonoGrayMedium
                                     )
                                 }
@@ -794,8 +928,47 @@ fun ProfileScreen(
                                 )
                             }
                         }
+
+                        // Background Customization (Built-in images, custom upload, opacity, gradient, reset)
+                        HomeBackgroundCustomizationSection(
+                            config = homeBackgroundConfig,
+                            userName = userName,
+                            onSelectBuiltIn = onSelectBuiltInBackground,
+                            onUploadCustomImageClick = {
+                                pickBackgroundImageLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onOpacityChange = onUpdateBackgroundOpacity,
+                            onGradientIntensityChange = onUpdateBackgroundGradient,
+                            onResetDefault = onResetHomeBackground
+                        )
                     }
                 }
+            }
+
+            // Logs Management Settings Card
+            item {
+                LogsManagementSettingsCard(
+                    logsEnabled = logsEnabled,
+                    logLevel = logLevel,
+                    logEntries = logEntries,
+                    onToggleLogsEnabled = onToggleLogsEnabled,
+                    onSelectLogLevel = onSelectLogLevel,
+                    onExportLogsFile = {
+                        exportLogsFileLauncher.launch("habitflow_logs.log")
+                    },
+                    onCopyLogs = {
+                        val payload = onExportLogsText()
+                        if (payload.isNotBlank()) {
+                            clipboardManager.setText(AnnotatedString(payload))
+                            onNotifyBackupMessage("Logs copied to clipboard.", false)
+                        } else {
+                            onNotifyBackupMessage("No logs available to copy.", true)
+                        }
+                    },
+                    onClearLogs = onClearLogs
+                )
             }
 
             // Reset Card
@@ -845,7 +1018,7 @@ fun ProfileScreen(
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Reset All Data",
                                         fontSize = 14.sp,
@@ -856,6 +1029,7 @@ fun ProfileScreen(
                                     Text(
                                         text = "Clear all habits, streaks, and history to a clean slate",
                                         fontSize = 11.sp,
+                                        lineHeight = 15.sp,
                                         color = MonoGrayMedium
                                     )
                                 }
@@ -892,7 +1066,11 @@ fun ProfileScreen(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Small Habits · Big Changes\n70% daily threshold builds your streak · 7 consecutive days awards +1 recovery life.",
+                            text = if (heartsEnabled) {
+                                "Small Habits · Big Changes\n70% daily threshold builds your streak · 7 consecutive days awards +1 recovery life."
+                            } else {
+                                "Small Habits · Big Changes\n70% daily threshold builds your streak · Optional Hearts recovery lives available in Settings."
+                            },
                             fontSize = 12.sp,
                             color = MonoGrayMedium,
                             lineHeight = 18.sp
@@ -923,21 +1101,23 @@ fun ProfileScreen(
     if (exportedJsonText != null) {
         AlertDialog(
             onDismissRequest = { exportedJsonText = null },
+            containerColor = MonoWhite,
             title = { Text("Backup Snapshot Ready", fontWeight = FontWeight.Bold, color = MonoBlack) },
             text = {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "Download as a backup file or copy this recovery snapshot to restore your habits, completion history, statistics, and settings on any device:",
                         fontSize = 12.sp,
+                        lineHeight = 17.sp,
                         color = MonoGrayMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
+                    HabitOutlinedTextField(
                         value = exportedJsonText ?: "",
                         onValueChange = {},
                         readOnly = true,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
+                        singleLine = false,
+                        maxLines = 6
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
@@ -952,7 +1132,8 @@ fun ProfileScreen(
                                 .weight(1f)
                                 .testTag("download_backup_file_button"),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MonoBorder)
+                            border = BorderStroke(1.dp, MonoBorder),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Icon(imageVector = Icons.Default.SaveAlt, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -970,7 +1151,8 @@ fun ProfileScreen(
                                 .weight(1f)
                                 .testTag("copy_backup_json_button"),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MonoBorder)
+                            border = BorderStroke(1.dp, MonoBorder),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -994,12 +1176,14 @@ fun ProfileScreen(
     if (showImportDialog) {
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
+            containerColor = MonoWhite,
             title = { Text("Restore Backup Snapshot", fontWeight = FontWeight.Bold, color = MonoBlack) },
             text = {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "Select a previously exported backup file or paste your HabitFlow backup JSON below:",
                         fontSize = 12.sp,
+                        lineHeight = 17.sp,
                         color = MonoGrayMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1011,19 +1195,21 @@ fun ProfileScreen(
                             .fillMaxWidth()
                             .testTag("import_backup_file_button"),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MonoBorder)
+                        border = BorderStroke(1.dp, MonoBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Icon(imageVector = Icons.Default.FileOpen, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Choose Backup File (.json)", color = MonoBlack, fontSize = 12.sp)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
+                    HabitOutlinedTextField(
                         value = importJsonInput,
                         onValueChange = { importJsonInput = it },
-                        placeholder = { Text("{\"version\":3,...}") },
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
+                        label = "Backup JSON",
+                        placeholder = "{\"version\":3,...}",
+                        singleLine = false,
+                        maxLines = 6
                     )
                 }
             },
@@ -1070,11 +1256,13 @@ fun ProfileScreen(
     if (pendingImportJson != null) {
         AlertDialog(
             onDismissRequest = { pendingImportJson = null },
+            containerColor = MonoWhite,
             title = { Text("Replace Existing Data?", fontWeight = FontWeight.Bold, color = MonoBlack) },
             text = {
                 Text(
                     "You currently have $totalHabits active habit(s). Restoring this backup will replace your current habits, completion history, streaks, and settings with the imported backup.\n\nDo you want to continue?",
                     fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     color = MonoBlack
                 )
             },
@@ -1105,19 +1293,16 @@ fun ProfileScreen(
     if (showEditNameDialog) {
         AlertDialog(
             onDismissRequest = { showEditNameDialog = false },
+            containerColor = MonoWhite,
             title = { Text("Edit Display Name", fontWeight = FontWeight.Bold, color = MonoBlack) },
             text = {
-                OutlinedTextField(
+                HabitOutlinedTextField(
                     value = tempName,
                     onValueChange = { tempName = it },
+                    label = "Display Name",
+                    placeholder = "Enter your name",
                     singleLine = true,
-                    placeholder = { Text("Enter your name") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MonoBlack,
-                        unfocusedBorderColor = MonoBorder,
-                        focusedTextColor = MonoBlack,
-                        unfocusedTextColor = MonoBlack
-                    )
+                    testTagName = "edit_display_name_input"
                 )
             },
             confirmButton = {
@@ -1145,11 +1330,13 @@ fun ProfileScreen(
     if (showResetConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showResetConfirmDialog = false },
+            containerColor = MonoWhite,
             title = { Text("Reset All Data?", fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) },
             text = {
                 Text(
                     "This action will permanently delete all created habits, completion history, streaks, and custom categories. The app will return to a clean blank slate with 10 recovery lives and default categories.\n\nThis cannot be undone.",
                     fontSize = 13.sp,
+                    lineHeight = 19.sp,
                     color = MonoBlack
                 )
             },
@@ -1185,20 +1372,24 @@ private fun StatCard(value: String, label: String, modifier: Modifier = Modifier
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 12.dp, horizontal = 6.dp),
+                .padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = value,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = MonoBlack
+                color = MonoBlack,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = label,
                 fontSize = 10.sp,
-                color = MonoGrayMedium
+                color = MonoGrayMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

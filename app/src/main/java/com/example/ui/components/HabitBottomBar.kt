@@ -47,6 +47,7 @@ data class NavItem(
 fun HabitBottomBar(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
+    isWallpaperActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
@@ -59,7 +60,7 @@ fun HabitBottomBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MonoWhite)
+            .background(if (isWallpaperActive) MonoWhite.copy(alpha = 0.94f) else MonoWhite)
             .navigationBarsPadding()
     ) {
         HorizontalDivider(thickness = 1.dp, color = MonoBorder)

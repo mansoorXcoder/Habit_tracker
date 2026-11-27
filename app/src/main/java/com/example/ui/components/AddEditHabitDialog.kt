@@ -376,7 +376,9 @@ fun AddEditHabitBottomSheet(
                     unfocusedBorderColor = MonoBorder,
                     focusedTextColor = MonoBlack,
                     unfocusedTextColor = MonoBlack,
-                    cursorColor = MonoBlack
+                    cursorColor = MonoBlack,
+                    focusedContainerColor = MonoWhite,
+                    unfocusedContainerColor = MonoWhite
                 )
             )
 
@@ -578,6 +580,7 @@ fun CustomTimePickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MonoWhite,
         title = { Text("Set Reminder Time", fontWeight = FontWeight.Bold, color = MonoBlack) },
         text = {
             Column(

@@ -14,15 +14,20 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
@@ -30,12 +35,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,24 +48,33 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.HabitWithLog
+import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.ProgressStats
 import com.example.data.model.UserProfileEntity
 import com.example.ui.components.CircularProgressGauge
 import com.example.ui.components.HabitIconBadge
+import com.example.ui.components.HomeBackgroundBackdrop
+import com.example.ui.components.readableHeroTextShadow
 import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.AccentHeartBg
+import com.example.ui.theme.MonoBackgroundLight
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
 import com.example.ui.theme.MonoGrayLight
@@ -82,12 +94,14 @@ fun TodayScreen(
     userProfile: UserProfileEntity = UserProfileEntity(),
     todayHabits: List<HabitWithLog>,
     progressStats: ProgressStats = ProgressStats(),
+    homeBackgroundConfig: HomeBackgroundConfig = HomeBackgroundConfig.Default,
+    isWallpaperActive: Boolean = false,
+    heartsEnabled: Boolean = true,
     isLoading: Boolean = false,
     onToggleHabit: (Long) -> Unit,
     onHabitClick: (Long) -> Unit,
     onAddHabitClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    onDismissMorningBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val totalCount = todayHabits.size
@@ -101,224 +115,243 @@ fun TodayScreen(
 
     val now = Date()
     val dateDisplay = SimpleDateFormat("MMM d, yyyy", Locale.US).format(now)
-    val todayDateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
     val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val greeting = when {
         hourOfDay < 12 -> "Good Morning,"
         hourOfDay < 17 -> "Good Afternoon,"
         else -> "Good Evening,"
     }
+    val heroSubtitle = userProfile.customMorningMessage.ifBlank {
+        "Small daily habits build unstoppable momentum."
+    }
 
-    val showMorningBanner = userProfile.morningBannerDismissedDate != todayDateKey
+    val backdropBlendColor = if (isWallpaperActive) {
+        MonoBackgroundLight.copy(alpha = 0.72f)
+    } else {
+        MonoBackgroundLight
+    }
 
     if (isLoading) {
         TodayLoadingSkeleton(
             greeting = greeting,
             userName = userName,
+            subtitle = heroSubtitle,
+            homeBackgroundConfig = homeBackgroundConfig,
+            blendColor = backdropBlendColor,
             onSettingsClick = onSettingsClick,
             modifier = modifier
         )
         return
     }
 
+    val listState = rememberLazyListState()
+    val backdropScrollAlpha by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                0f
+            } else {
+                (1f - (listState.firstVisibleItemScrollOffset / 520f)).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val heroTextShadow = remember { readableHeroTextShadow() }
+
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         val isWideScreen = maxWidth >= 680.dp
+        val heroBackdropHeight = if (isWideScreen) 390.dp else 350.dp
+
+        // Full-bleed immersive Home background image seamlessly dissolving into the app background
+        if (homeBackgroundConfig.hasImage) {
+            HomeBackgroundBackdrop(
+                config = homeBackgroundConfig,
+                blendColor = backdropBlendColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heroBackdropHeight)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = backdropScrollAlpha }
+                    .testTag("home_immersive_background")
+            )
+        }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
                 .padding(horizontal = if (isWideScreen) 28.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Immersive Hero Header: App Logo, Status Pills, Greeting & Subtitle directly over background
             item {
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Greeting Header + Lives & Streak Pill + Settings
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 12.dp, bottom = 6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = greeting,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MonoGrayMedium
-                        )
-                        Text(
-                            text = userName,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MonoBlack
-                        )
-                    }
-
+                    // Top utility bar: App Logo + Lives/Streak Pills + Settings
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Recovery Lives Badge (Initial = 10)
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(AccentHeartBg)
-                                .border(BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("home_lives_badge"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Favorite,
-                                contentDescription = "Recovery Lives",
-                                tint = AccentHeart,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${progressStats.livesCount}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack
-                            )
-                        }
-
-                        // Streak Pill
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MonoSurfaceVariant)
-                                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("home_streak_badge"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.LocalFireDepartment,
-                                contentDescription = "Streak",
-                                tint = MonoBlack,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${progressStats.currentStreakDays}d",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onSettingsClick,
-                            modifier = Modifier.testTag("settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "Settings",
-                                tint = MonoBlack,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Daily Start Notification & Greeting Card
-            if (showMorningBanner) {
-                item {
-                    val streakGoalCount = if (totalCount > 0) {
-                        kotlin.math.ceil(totalCount * UserProfileEntity.STREAK_THRESHOLD_RATIO).toInt().coerceAtLeast(1)
-                    } else {
-                        0
-                    }
-                    val remainingForStreak = (streakGoalCount - completedCount).coerceAtLeast(0)
-                    val dailySummaryLine = when {
-                        totalCount == 0 -> "Start your day by adding between ${UserProfileEntity.MIN_HABITS_COUNT} and ${UserProfileEntity.MAX_HABITS_LIMIT} daily habits."
-                        remainingForStreak == 0 -> "Daily streak goal reached ($completedCount/$totalCount done) · Keep going for a 100% Perfect Day!"
-                        else -> "$totalCount habits scheduled today · Complete $remainingForStreak more to secure your ${progressStats.currentStreakDays + 1}-day streak."
-                    }
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("morning_message_banner"),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MonoSurfaceVariant),
-                        border = BorderStroke(1.dp, MonoBorder),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.Top
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("home_app_logo")
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MonoBlack),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.WbSunny,
-                                    contentDescription = null,
+                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                    contentDescription = "HabitFlow Logo",
                                     tint = MonoWhite,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "HabitFlow",
+                                style = TextStyle(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.3).sp,
+                                    color = MonoBlack,
+                                    shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                                )
+                            )
+                        }
 
-                            Spacer(modifier = Modifier.width(12.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // Recovery Lives Badge (only displayed when Hearts system is enabled)
+                            if (heartsEnabled) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(AccentHeartBg.copy(alpha = 0.92f))
+                                        .border(
+                                            BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)),
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("home_lives_badge"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = "Recovery Lives",
+                                        tint = AccentHeart,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Daily Start · $dateDisplay (${userProfile.morningReminderTime})",
-                                        fontSize = 11.sp,
+                                        text = "${progressStats.livesCount}",
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = MonoBlack
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = userProfile.customMorningMessage.ifBlank {
-                                        "Small consistent actions build lasting discipline. Focus on your top priorities first today."
-                                    },
-                                    fontSize = 12.sp,
-                                    color = MonoBlack,
-                                    lineHeight = 17.sp
+                            }
+
+                            // Streak Pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MonoWhite.copy(alpha = 0.88f))
+                                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("home_streak_badge"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = "Streak",
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = dailySummaryLine,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MonoGrayMedium,
-                                    lineHeight = 15.sp
+                                    text = "${progressStats.currentStreakDays}d",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack
                                 )
                             }
 
+                            // Settings Icon Button (48dp accessibility touch target with frosted pill)
                             IconButton(
-                                onClick = onDismissMorningBanner,
-                                modifier = Modifier.size(24.dp)
+                                onClick = onSettingsClick,
+                                modifier = Modifier.testTag("settings_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Dismiss daily start message",
-                                    tint = MonoGrayMedium,
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MonoWhite.copy(alpha = 0.88f))
+                                        .border(BorderStroke(1.dp, MonoBorder), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Settings",
+                                        tint = MonoBlack,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    // Greeting & Subtitle directly over background (no border, no banner card)
+                    Text(
+                        text = greeting,
+                        style = TextStyle(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MonoBlack.copy(alpha = 0.74f),
+                            shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = userName,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.6).sp,
+                            color = MonoBlack,
+                            shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = heroSubtitle,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MonoBlack.copy(alpha = 0.78f),
+                            shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                        ),
+                        modifier = Modifier.testTag("home_hero_subtitle")
+                    )
                 }
             }
 
@@ -329,7 +362,7 @@ fun TodayScreen(
                         .fillMaxWidth()
                         .testTag("today_progress_card"),
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                    colors = CardDefaults.cardColors(containerColor = MonoWhite.copy(alpha = 0.95f)),
                     border = BorderStroke(1.dp, MonoBorder),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
@@ -688,9 +721,14 @@ fun TodayScreen(
 private fun TodayLoadingSkeleton(
     greeting: String,
     userName: String,
+    subtitle: String,
+    homeBackgroundConfig: HomeBackgroundConfig,
+    blendColor: androidx.compose.ui.graphics.Color,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val heroTextShadow = remember { readableHeroTextShadow() }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -698,6 +736,18 @@ private fun TodayLoadingSkeleton(
         contentAlignment = Alignment.TopCenter
     ) {
         val isWideScreen = maxWidth >= 680.dp
+        val heroBackdropHeight = if (isWideScreen) 390.dp else 350.dp
+
+        if (homeBackgroundConfig.hasImage) {
+            HomeBackgroundBackdrop(
+                config = homeBackgroundConfig,
+                blendColor = blendColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heroBackdropHeight)
+                    .align(Alignment.TopCenter)
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -706,46 +756,106 @@ private fun TodayLoadingSkeleton(
                 .padding(horizontal = if (isWideScreen) 28.dp else 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 12.dp, bottom = 6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = greeting,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MonoGrayMedium
-                    )
-                    Text(
-                        text = userName,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MonoBlack
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MonoBlack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                                contentDescription = "HabitFlow Logo",
+                                tint = MonoWhite,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "HabitFlow",
+                            style = TextStyle(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MonoBlack,
+                                shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                            )
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onSettingsClick,
+                        modifier = Modifier.testTag("settings_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MonoWhite.copy(alpha = 0.88f))
+                                .border(BorderStroke(1.dp, MonoBorder), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings",
+                                tint = MonoBlack,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
 
-                IconButton(
-                    onClick = onSettingsClick,
-                    modifier = Modifier.testTag("settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = MonoBlack,
-                        modifier = Modifier.size(22.dp)
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Text(
+                    text = greeting,
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoBlack.copy(alpha = 0.74f),
+                        shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
                     )
-                }
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = userName,
+                    style = TextStyle(
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MonoBlack,
+                        shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                    )
+                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = subtitle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MonoBlack.copy(alpha = 0.78f),
+                        shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
+                    )
+                )
             }
 
             // Progress Card Skeleton
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                colors = CardDefaults.cardColors(containerColor = MonoWhite.copy(alpha = 0.95f)),
                 border = BorderStroke(1.dp, MonoBorder),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {

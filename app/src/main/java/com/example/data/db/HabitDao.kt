@@ -41,6 +41,9 @@ interface HabitDao {
     @Update
     suspend fun updateHabit(habit: HabitEntity)
 
+    @Update
+    suspend fun updateHabits(habits: List<HabitEntity>)
+
     @Delete
     suspend fun deleteHabit(habit: HabitEntity)
 

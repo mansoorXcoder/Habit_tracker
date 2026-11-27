@@ -62,6 +62,7 @@ import java.util.Locale
 @Composable
 fun ProgressScreen(
     progressStats: ProgressStats,
+    heartsEnabled: Boolean = true,
     selectedFilter: CompletionRateFilter = CompletionRateFilter.MONTHLY,
     onFilterSelected: (CompletionRateFilter) -> Unit = {},
     onNavigateToToday: () -> Unit = {},
@@ -92,7 +93,7 @@ fun ProgressScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "Progress & Analytics",
                             fontSize = 24.sp,
@@ -182,7 +183,7 @@ fun ProgressScreen(
                             // 100% Perfect Days (tracked separately)
                             Column(
                                 modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                horizontalAlignment = if (heartsEnabled) Alignment.CenterHorizontally else Alignment.End
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
@@ -214,81 +215,85 @@ fun ProgressScreen(
                                 )
                             }
 
-                            // Recovery Lives (Initial = 10, +1 every 7 streak days)
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.End
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Favorite,
-                                        contentDescription = null,
-                                        tint = AccentHeart,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                            // Recovery Lives (only shown when Hearts system is enabled)
+                            if (heartsEnabled) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = null,
+                                            tint = AccentHeart,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Recovery Lives",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MonoGrayMedium
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(AccentHeartBg)
+                                            .padding(horizontal = 10.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${progressStats.livesCount} lives",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MonoBlack,
+                                            modifier = Modifier.testTag("progress_lives_count")
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Recovery Lives",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = "+1 life in ${progressStats.daysUntilNextLifeReward}d streak",
+                                        fontSize = 10.sp,
                                         color = MonoGrayMedium
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AccentHeartBg)
-                                        .padding(horizontal = 10.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "${progressStats.livesCount} lives",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoBlack,
-                                        modifier = Modifier.testTag("progress_lives_count")
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "+1 life in ${progressStats.daysUntilNextLifeReward}d streak",
-                                    fontSize = 10.sp,
-                                    color = MonoGrayMedium
-                                )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        if (heartsEnabled) {
+                            Spacer(modifier = Modifier.height(12.dp))
 
-                        // 7-day Life Reward Progress Dots
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MonoSurfaceVariant)
-                                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "7-Day Life Reward Cycle",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MonoBlack
-                            )
-                            val cycleCompleted = 7 - progressStats.daysUntilNextLifeReward
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                for (i in 1..7) {
-                                    val isFilled = i <= cycleCompleted
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .background(
-                                                if (isFilled) MonoBlack else MonoBorder,
-                                                CircleShape
-                                            )
-                                    )
+                            // 7-day Life Reward Progress Dots
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MonoSurfaceVariant)
+                                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "7-Day Life Reward Cycle",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MonoBlack
+                                )
+                                val cycleCompleted = 7 - progressStats.daysUntilNextLifeReward
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    for (i in 1..7) {
+                                        val isFilled = i <= cycleCompleted
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .background(
+                                                    if (isFilled) MonoBlack else MonoBorder,
+                                                    CircleShape
+                                                )
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,11 +160,18 @@ fun HabitDetailScreen(
         selectedCalendarDate
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp)
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
+        val isWideScreen = maxWidth >= 680.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
+                .padding(horizontal = if (isWideScreen) 28.dp else 20.dp)
+        ) {
         // App Bar
         Row(
             modifier = Modifier
@@ -470,13 +479,15 @@ fun HabitDetailScreen(
                 color = MonoWhite
             )
         }
+        }
     }
 
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Delete Habit?", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to delete '${habit.title}'? This action cannot be undone.") },
+            containerColor = MonoWhite,
+            title = { Text("Delete Habit?", fontWeight = FontWeight.Bold, color = MonoBlack) },
+            text = { Text("Are you sure you want to delete '${habit.title}'? This action cannot be undone.", color = MonoBlack) },
             confirmButton = {
                 Button(
                     onClick = {

@@ -342,5 +342,33 @@ class HabitFlowLogicTest {
             repository.backupManager.getAppearanceMode()
         )
     }
+
+    @Test
+    fun `habit reordering persists in Room and heartsEnabled setting round-trips through backup`() = runBlocking {
+        dao.clearAllLogs()
+        dao.clearAllHabits()
+
+        val id1 = repository.addHabit(HabitEntity(title = "Alpha")).getOrThrow()
+        val id2 = repository.addHabit(HabitEntity(title = "Beta")).getOrThrow()
+        val id3 = repository.addHabit(HabitEntity(title = "Gamma")).getOrThrow()
+
+        assertTrue(repository.reorderHabits(listOf(id3, id1, id2)).isSuccess)
+        assertEquals(listOf("Gamma", "Alpha", "Beta"), dao.getAllHabitsList().map { it.title })
+
+        repository.backupManager.setHeartsEnabled(true)
+        assertTrue(repository.backupManager.isHeartsEnabled())
+        assertTrue(repository.backupManager.hasPromptedHeartsChoice())
+
+        val snapshot = repository.backupManager.createSnapshotJson().getOrThrow()
+        assertTrue(snapshot.contains("\"heartsEnabled\":true"))
+
+        repository.backupManager.setHeartsEnabled(false)
+        assertFalse(repository.backupManager.isHeartsEnabled())
+
+        assertTrue(repository.backupManager.restoreFromSnapshotJson(snapshot).isSuccess)
+        assertTrue(repository.backupManager.isHeartsEnabled())
+        assertEquals(listOf("Gamma", "Alpha", "Beta"), dao.getAllHabitsList().map { it.title })
+    }
 }
+
 

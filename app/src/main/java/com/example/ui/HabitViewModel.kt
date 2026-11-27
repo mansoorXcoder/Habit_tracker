@@ -1,19 +1,25 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
 import com.example.data.model.AppearanceMode
+import com.example.data.model.BuiltInBackground
 import com.example.data.model.CategoryEntity
 import com.example.data.model.CompletionRateFilter
 import com.example.data.model.FeedbackType
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
 import com.example.data.model.HabitWithLog
+import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.ProgressStats
 import com.example.data.model.UiFeedbackMessage
 import com.example.data.model.UserProfileEntity
+import com.example.data.repository.AppLogEntry
+import com.example.data.repository.AppLogLevel
+import com.example.data.repository.AppLogger
 import com.example.data.repository.HabitRepository
 import com.example.receiver.NotificationHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,14 +39,30 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
     val repository = HabitRepository(database.habitDao(), viewModelScope, application)
+    val appLogger = AppLogger(application)
 
     // Loading state initialized to true before data retrieval; set to false only after habits and active day stats are populated
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    // Appearance mode state (Black & White vs System Wallpaper)
+    // Appearance mode & Home Background Customization state
     private val _appearanceMode = MutableStateFlow(repository.backupManager.getAppearanceMode())
     val appearanceMode: StateFlow<AppearanceMode> = _appearanceMode.asStateFlow()
+
+    private val _homeBackgroundConfig = MutableStateFlow(repository.backupManager.getHomeBackgroundConfig())
+    val homeBackgroundConfig: StateFlow<HomeBackgroundConfig> = _homeBackgroundConfig.asStateFlow()
+
+    // Streaks & Hearts state (ask user before enabling Hearts; configurable in Settings)
+    private val _heartsEnabled = MutableStateFlow(repository.backupManager.isHeartsEnabled())
+    val heartsEnabled: StateFlow<Boolean> = _heartsEnabled.asStateFlow()
+
+    private val _showHeartsOptInPrompt = MutableStateFlow(!repository.backupManager.hasPromptedHeartsChoice())
+    val showHeartsOptInPrompt: StateFlow<Boolean> = _showHeartsOptInPrompt.asStateFlow()
+
+    // Logs Management state
+    val logsEnabled: StateFlow<Boolean> = appLogger.logsEnabled
+    val logLevel: StateFlow<AppLogLevel> = appLogger.logLevel
+    val logEntries: StateFlow<List<AppLogEntry>> = appLogger.entries
 
     // Navigation state: 0 = Today, 1 = Progress, 2 = Habits, 3 = Profile
     private val _selectedTab = MutableStateFlow(0)
@@ -111,11 +133,12 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     init {
+        appLogger.i("App", "HabitFlow session started.")
         viewModelScope.launch {
             repository.isInitialLoadComplete.first { it }
             combine(
                 repository.getTodayHabits(),
-                repository.getProgressStats()
+                repository.getProgressStats(heartsEnabledFlow = _heartsEnabled)
             ) { habits, stats ->
                 habits to stats
             }.collect { (habits, stats) ->
@@ -224,10 +247,25 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleHabitForDate(habitId: Long, dateString: String) {
         viewModelScope.launch {
             val result = repository.toggleHabit(habitId, dateString)
-            result.onFailure { err ->
+            result.onSuccess { completed ->
+                appLogger.d("Habits", "Toggled habit #$habitId for $dateString -> completed=$completed")
+            }.onFailure { err ->
+                appLogger.e("Habits", "Failed to toggle habit #$habitId: ${err.localizedMessage}")
                 postError("Failed to update habit completion: ${err.localizedMessage ?: "Database error"}") {
                     toggleHabitForDate(habitId, dateString)
                 }
+            }
+        }
+    }
+
+    fun reorderHabits(orderedIds: List<Long>) {
+        if (orderedIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.reorderHabits(orderedIds).onSuccess {
+                appLogger.i("Habits", "Updated habit display order (${orderedIds.size} items).")
+            }.onFailure { err ->
+                appLogger.e("Habits", "Failed to save habit order: ${err.localizedMessage}")
+                postError("Failed to save habit order: ${err.localizedMessage ?: "Database error"}")
             }
         }
     }
@@ -438,13 +476,101 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAppearanceMode(mode: AppearanceMode) {
         repository.backupManager.setAppearanceMode(mode)
         _appearanceMode.value = mode
+        appLogger.i("Settings", "Appearance changed to ${mode.label}.")
         postSuccess("Appearance set to ${mode.label}.")
     }
 
+    fun selectBuiltInBackground(preset: BuiltInBackground) {
+        val updated = repository.backupManager.saveHomeBackgroundConfig(
+            _homeBackgroundConfig.value.copy(
+                selectedPreset = preset,
+                customImagePath = null
+            )
+        )
+        _homeBackgroundConfig.value = updated
+        appLogger.i("Appearance", "Home background set to ${preset.label}.")
+        postSuccess("Home background updated to ${preset.label}.")
+    }
+
+    fun uploadCustomBackgroundImage(uri: Uri) {
+        viewModelScope.launch {
+            repository.backupManager.importCustomBackgroundImage(uri).onSuccess { updated ->
+                _homeBackgroundConfig.value = updated
+                appLogger.i("Appearance", "Custom Home background image uploaded.")
+                postSuccess("Custom background applied.")
+            }.onFailure { err ->
+                appLogger.e("Appearance", "Custom background upload failed: ${err.localizedMessage}")
+                postError("Could not load selected image: ${err.localizedMessage ?: "Invalid image"}")
+            }
+        }
+    }
+
+    fun updateBackgroundOpacity(opacity: Float) {
+        val updated = repository.backupManager.saveHomeBackgroundConfig(
+            _homeBackgroundConfig.value.copy(imageOpacity = opacity)
+        )
+        _homeBackgroundConfig.value = updated
+    }
+
+    fun updateBackgroundGradientIntensity(intensity: Float) {
+        val updated = repository.backupManager.saveHomeBackgroundConfig(
+            _homeBackgroundConfig.value.copy(gradientIntensity = intensity)
+        )
+        _homeBackgroundConfig.value = updated
+    }
+
+    fun resetHomeBackground() {
+        val reset = repository.backupManager.resetHomeBackgroundConfig()
+        _homeBackgroundConfig.value = reset
+        appLogger.i("Appearance", "Home background reset to default.")
+        postSuccess("Home background reset to default.")
+    }
+
+    fun completeHeartsPrompt(enableHearts: Boolean) {
+        repository.backupManager.setHeartsEnabled(enableHearts)
+        _heartsEnabled.value = enableHearts
+        _showHeartsOptInPrompt.value = false
+        appLogger.i("Settings", "Hearts system initial choice: enabled=$enableHearts.")
+        postSuccess(
+            if (enableHearts) "Hearts system enabled (10 recovery lives active)."
+            else "Streaks-only mode active. You can enable Hearts anytime in Settings."
+        )
+    }
+
+    fun setHeartsEnabled(enabled: Boolean) {
+        repository.backupManager.setHeartsEnabled(enabled)
+        _heartsEnabled.value = enabled
+        _showHeartsOptInPrompt.value = false
+        appLogger.i("Settings", "Hearts system set to enabled=$enabled.")
+        postSuccess(
+            if (enabled) "Hearts system enabled."
+            else "Hearts system disabled. Streaks continue tracking normally."
+        )
+    }
+
+    fun setLogsEnabled(enabled: Boolean) {
+        appLogger.setLogsEnabled(enabled)
+        postSuccess(if (enabled) "Application logging enabled." else "Application logging disabled.")
+    }
+
+    fun setLogLevel(level: AppLogLevel) {
+        appLogger.setLogLevel(level)
+        postSuccess("Log level set to ${level.label}.")
+    }
+
+    fun clearLogs() {
+        appLogger.clearLogs()
+        postSuccess("Application logs cleared.")
+    }
+
+    fun exportLogsText(): String = appLogger.exportLogsText()
+
     fun notifyBackupMessage(message: String, isError: Boolean = false) {
         if (isError) {
+            appLogger.w("Backup", message)
             postError(message)
         } else {
+            appLogger.i("Backup", message)
             postSuccess(message)
         }
     }
@@ -452,9 +578,11 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun exportBackupJson(onResult: (String) -> Unit) {
         viewModelScope.launch {
             repository.backupManager.createSnapshotJson().onSuccess { json ->
+                appLogger.i("Backup", "Exported backup snapshot (${json.length} bytes).")
                 onResult(json)
                 postSuccess("Backup snapshot generated.")
             }.onFailure { err ->
+                appLogger.e("Backup", "Export failed: ${err.localizedMessage}")
                 postError("Failed to export backup: ${err.localizedMessage ?: "Error"}")
             }
         }
@@ -464,8 +592,12 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.backupManager.restoreFromSnapshotJson(jsonString).onSuccess { count ->
                 _appearanceMode.value = repository.backupManager.getAppearanceMode()
+                _homeBackgroundConfig.value = repository.backupManager.getHomeBackgroundConfig()
+                _heartsEnabled.value = repository.backupManager.isHeartsEnabled()
+                appLogger.i("Backup", "Restored $count habits from backup snapshot.")
                 postSuccess("Successfully recovered $count habits, history, and settings!")
             }.onFailure { err ->
+                appLogger.e("Backup", "Import failed: ${err.localizedMessage}")
                 postError("Backup recovery failed: ${err.localizedMessage ?: "Invalid backup format"}") {
                     importBackupJson(jsonString)
                 }
@@ -478,8 +610,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             repository.resetAllData().onSuccess {
                 _selectedHabitId.value = null
                 _selectedCalendarDate.value = repository.getTodayDateString()
+                appLogger.w("Data", "All user habits and logs reset to clean slate.")
                 postSuccess("All data reset to a clean slate.")
             }.onFailure { err ->
+                appLogger.e("Data", "Reset failed: ${err.localizedMessage}")
                 postError("Failed to reset data: ${err.localizedMessage ?: "Error"}") {
                     resetAllData()
                 }

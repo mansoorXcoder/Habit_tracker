@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,12 +24,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -39,33 +43,42 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.model.CategoryEntity
 import com.example.data.model.HabitEntity
 import com.example.ui.components.HabitIconBadge
+import com.example.ui.components.HabitOutlinedTextField
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
 import com.example.ui.theme.MonoGrayLight
 import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,6 +93,7 @@ fun HabitsListScreen(
     onEditHabitClick: (HabitEntity) -> Unit,
     onDeleteHabitClick: (Long) -> Unit,
     onAddCategoryClick: (String) -> Unit,
+    onReorderHabits: (List<Long>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryFilter by remember { mutableStateOf("All") }
@@ -89,10 +103,45 @@ fun HabitsListScreen(
 
     val categoryNames = listOf("All") + categories.map { it.name }.distinct()
 
-    val filteredHabits = if (selectedCategoryFilter == "All") {
-        habits
-    } else {
-        habits.filter { it.category.equals(selectedCategoryFilter, ignoreCase = true) }
+    val filteredHabits = remember(habits, selectedCategoryFilter) {
+        if (selectedCategoryFilter == "All") {
+            habits
+        } else {
+            habits.filter { it.category.equals(selectedCategoryFilter, ignoreCase = true) }
+        }
+    }
+
+    // Drag-and-drop state for long-press reordering
+    val lazyListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val hapticFeedback = LocalHapticFeedback.current
+    val displayedHabits = remember { mutableStateListOf<HabitEntity>() }
+    var draggingHabitId by remember { mutableStateOf<Long?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(filteredHabits, draggingHabitId) {
+        if (draggingHabitId == null) {
+            displayedHabits.clear()
+            displayedHabits.addAll(filteredHabits)
+        }
+    }
+
+    fun persistCurrentOrder() {
+        if (displayedHabits.isEmpty()) return
+        val fullOrderedIds = if (selectedCategoryFilter == "All") {
+            displayedHabits.map { it.id }
+        } else {
+            val filteredIdSet = displayedHabits.map { it.id }.toSet()
+            var replacementCursor = 0
+            habits.map { original ->
+                if (original.id in filteredIdSet && replacementCursor < displayedHabits.size) {
+                    displayedHabits[replacementCursor++].id
+                } else {
+                    original.id
+                }
+            }
+        }
+        onReorderHabits(fullOrderedIds)
     }
 
     BoxWithConstraints(
@@ -102,13 +151,91 @@ fun HabitsListScreen(
         val isWideScreen = maxWidth >= 680.dp
 
         LazyColumn(
+            state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
-                .padding(horizontal = if (isWideScreen) 28.dp else 20.dp),
+                .padding(horizontal = if (isWideScreen) 28.dp else 20.dp)
+                .pointerInput(selectedCategoryFilter, habits.size) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { startOffset ->
+                            if (displayedHabits.size <= 1) return@detectDragGesturesAfterLongPress
+                            val hitItem = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                val itemTop = info.offset
+                                val itemBottom = info.offset + info.size
+                                startOffset.y.toInt() in itemTop..itemBottom && info.key is Long
+                            }
+                            val targetId = hitItem?.key as? Long
+                            if (targetId != null && displayedHabits.any { it.id == targetId }) {
+                                draggingHabitId = targetId
+                                dragOffsetY = 0f
+                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            val activeId = draggingHabitId ?: return@detectDragGesturesAfterLongPress
+                            change.consume()
+                            dragOffsetY += dragAmount.y
+
+                            val visibleItems = lazyListState.layoutInfo.visibleItemsInfo
+                            val draggedInfo = visibleItems.firstOrNull { it.key == activeId } ?: return@detectDragGesturesAfterLongPress
+                            val currentIdx = displayedHabits.indexOfFirst { it.id == activeId }
+                            if (currentIdx == -1) return@detectDragGesturesAfterLongPress
+
+                            val draggedCenterY = draggedInfo.offset + dragOffsetY + (draggedInfo.size / 2f)
+
+                            // Check swap downwards
+                            if (currentIdx < displayedHabits.lastIndex) {
+                                val nextHabit = displayedHabits[currentIdx + 1]
+                                val nextInfo = visibleItems.firstOrNull { it.key == nextHabit.id }
+                                if (nextInfo != null && draggedCenterY > nextInfo.offset + (nextInfo.size / 2f)) {
+                                    displayedHabits.add(currentIdx + 1, displayedHabits.removeAt(currentIdx))
+                                    dragOffsetY -= (nextInfo.offset - draggedInfo.offset)
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+
+                            // Check swap upwards
+                            if (currentIdx > 0) {
+                                val prevHabit = displayedHabits[currentIdx - 1]
+                                val prevInfo = visibleItems.firstOrNull { it.key == prevHabit.id }
+                                if (prevInfo != null && draggedCenterY < prevInfo.offset + (prevInfo.size / 2f)) {
+                                    displayedHabits.add(currentIdx - 1, displayedHabits.removeAt(currentIdx))
+                                    dragOffsetY -= (prevInfo.offset - draggedInfo.offset)
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
+
+                            // Gentle edge auto-scroll when dragging near viewport top/bottom
+                            val viewportStart = lazyListState.layoutInfo.viewportStartOffset
+                            val viewportEnd = lazyListState.layoutInfo.viewportEndOffset
+                            val draggedTop = draggedInfo.offset + dragOffsetY
+                            val draggedBottom = draggedTop + draggedInfo.size
+                            val edgeThreshold = 100f
+                            if (draggedBottom > viewportEnd - edgeThreshold) {
+                                coroutineScope.launch { lazyListState.scrollBy(18f) }
+                            } else if (draggedTop < viewportStart + edgeThreshold) {
+                                coroutineScope.launch { lazyListState.scrollBy(-18f) }
+                            }
+                        },
+                        onDragEnd = {
+                            if (draggingHabitId != null) {
+                                persistCurrentOrder()
+                            }
+                            draggingHabitId = null
+                            dragOffsetY = 0f
+                        },
+                        onDragCancel = {
+                            draggingHabitId = null
+                            dragOffsetY = 0f
+                            displayedHabits.clear()
+                            displayedHabits.addAll(filteredHabits)
+                        }
+                    )
+                },
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
+            item(key = "habits_header") {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Header: Title & "+ New Habit" Button
@@ -117,7 +244,7 @@ fun HabitsListScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "All Habits",
                             fontSize = 24.sp,
@@ -125,7 +252,11 @@ fun HabitsListScreen(
                             color = MonoBlack
                         )
                         Text(
-                            text = "${habits.size}/$maxHabitsAllowed active routines (3–10 habits)",
+                            text = if (displayedHabits.size > 1) {
+                                "${habits.size}/$maxHabitsAllowed routines · Long-press & drag to reorder"
+                            } else {
+                                "${habits.size}/$maxHabitsAllowed active routines (3–10 habits)"
+                            },
                             fontSize = 12.sp,
                             color = MonoGrayMedium
                         )
@@ -225,8 +356,8 @@ fun HabitsListScreen(
             }
 
             // Empty State
-            if (!isLoading && filteredHabits.isEmpty()) {
-                item {
+            if (!isLoading && displayedHabits.isEmpty()) {
+                item(key = "habits_empty_state") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(20.dp),
@@ -273,31 +404,53 @@ fun HabitsListScreen(
                 }
             }
 
-            // Habit Cards — Fixed non-overlapping layout for description, duration, frequency, and reminder time
-            items(filteredHabits, key = { it.id }) { habit ->
+            // Habit Cards with long-press drag-and-drop reordering
+            items(displayedHabits, key = { it.id }) { habit ->
+                val isDragging = draggingHabitId == habit.id
+
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onHabitClick(habit.id) }
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) dragOffsetY else 0f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        }
+                        .clickable(enabled = draggingHabitId == null) { onHabitClick(habit.id) }
                         .testTag("habit_list_card_${habit.id}"),
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDragging) MonoSurfaceVariant else MonoWhite
+                    ),
+                    border = BorderStroke(if (isDragging) 2.dp else 1.dp, if (isDragging) MonoBlack else MonoBorder),
+                    elevation = CardDefaults.cardElevation(defaultElevation = if (isDragging) 6.dp else 0.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.Top
+                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (displayedHabits.size > 1) {
+                            Icon(
+                                imageVector = Icons.Default.DragIndicator,
+                                contentDescription = "Long-press and drag to reorder ${habit.title}",
+                                tint = if (isDragging) MonoBlack else MonoGrayLight,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .testTag("drag_handle_${habit.id}")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+
                         HabitIconBadge(
                             iconName = habit.iconName,
-                            size = 48.dp,
+                            size = 46.dp,
                             iconSize = 22.dp
                         )
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
 
                         Column(
                             modifier = Modifier.weight(1f),
@@ -330,7 +483,7 @@ fun HabitsListScreen(
                                 }
                             }
 
-                            // Description / Subtitle (Displayed cleanly on its own line without colliding with times)
+                            // Description / Subtitle
                             if (habit.subtitle.isNotBlank()) {
                                 Text(
                                     text = habit.subtitle,
@@ -453,7 +606,7 @@ fun HabitsListScreen(
                 }
             }
 
-            item {
+            item(key = "habits_bottom_spacer") {
                 Spacer(modifier = Modifier.height(40.dp))
             }
         }
@@ -463,27 +616,22 @@ fun HabitsListScreen(
     if (showAddCategoryDialog) {
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
+            containerColor = MonoWhite,
             title = { Text("New Habit Category", fontWeight = FontWeight.Bold, color = MonoBlack) },
             text = {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "Create a custom category to organize your routines:",
                         fontSize = 12.sp,
                         color = MonoGrayMedium
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HabitOutlinedTextField(
                         value = newCategoryName,
                         onValueChange = { newCategoryName = it },
-                        singleLine = true,
-                        placeholder = { Text("e.g. Finances, Creativity, Reading") },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MonoBlack,
-                            unfocusedBorderColor = MonoBorder,
-                            focusedTextColor = MonoBlack,
-                            unfocusedTextColor = MonoBlack
-                        )
+                        label = "Category Name",
+                        placeholder = "e.g. Finances, Creativity, Reading",
+                        singleLine = true
                     )
                 }
             },
@@ -513,8 +661,9 @@ fun HabitsListScreen(
         val habit = habitToDelete!!
         AlertDialog(
             onDismissRequest = { habitToDelete = null },
-            title = { Text("Delete '${habit.title}'?", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to delete this habit? Its past history will be removed.") },
+            containerColor = MonoWhite,
+            title = { Text("Delete '${habit.title}'?", fontWeight = FontWeight.Bold, color = MonoBlack) },
+            text = { Text("Are you sure you want to delete this habit? Its past history will be removed.", color = MonoBlack) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -534,3 +683,4 @@ fun HabitsListScreen(
         )
     }
 }
+

@@ -1,18 +1,24 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import com.example.data.db.HabitDao
 import com.example.data.model.AppearanceMode
+import com.example.data.model.BuiltInBackground
 import com.example.data.model.CategoryEntity
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
+import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.UserProfileEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -40,6 +46,14 @@ class BackupRecoveryManager(
         private const val KEY_ACCOUNT_PASSKEY_HASH_PREFIX = "account_passkey_hash_"
         private const val KEY_FALLBACK_AES_SECRET = "local_keystore_fallback_secret"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
+        private const val KEY_BG_PRESET = "home_bg_preset"
+        private const val KEY_BG_CUSTOM_PATH = "home_bg_custom_path"
+        private const val KEY_BG_OPACITY = "home_bg_opacity"
+        private const val KEY_BG_GRADIENT = "home_bg_gradient_intensity"
+        private const val CUSTOM_BG_DIR_NAME = "backgrounds"
+        private const val MAX_CUSTOM_BG_DIMENSION = 1600
+        private const val KEY_HEARTS_ENABLED = "hearts_enabled"
+        private const val KEY_HAS_PROMPTED_HEARTS = "has_prompted_hearts_choice"
         private const val BACKUP_FILE_NAME = "habitflow_recovery_snapshot.json"
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -124,6 +138,150 @@ class BackupRecoveryManager(
         }
     }
 
+    fun getHomeBackgroundConfig(): HomeBackgroundConfig {
+        val ctx = context ?: return HomeBackgroundConfig.Default
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val preset = BuiltInBackground.fromId(
+                prefs.getString(KEY_BG_PRESET, BuiltInBackground.MISTY_PEAKS.id)
+            )
+            val rawCustomPath = prefs.getString(KEY_BG_CUSTOM_PATH, null)?.takeIf { it.isNotBlank() }
+            val validCustomPath = rawCustomPath?.takeIf { File(it).exists() }
+            val opacity = prefs.getFloat(KEY_BG_OPACITY, HomeBackgroundConfig.DEFAULT_IMAGE_OPACITY)
+            val gradient = prefs.getFloat(KEY_BG_GRADIENT, HomeBackgroundConfig.DEFAULT_GRADIENT_INTENSITY)
+            HomeBackgroundConfig(
+                selectedPreset = preset,
+                customImagePath = validCustomPath,
+                imageOpacity = opacity,
+                gradientIntensity = gradient
+            ).coerced()
+        } catch (_: Exception) {
+            HomeBackgroundConfig.Default
+        }
+    }
+
+    fun saveHomeBackgroundConfig(config: HomeBackgroundConfig): HomeBackgroundConfig {
+        val normalized = config.coerced()
+        val ctx = context ?: return normalized
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_BG_PRESET, normalized.selectedPreset.id)
+                .putString(KEY_BG_CUSTOM_PATH, normalized.customImagePath ?: "")
+                .putFloat(KEY_BG_OPACITY, normalized.imageOpacity)
+                .putFloat(KEY_BG_GRADIENT, normalized.gradientIntensity)
+                .apply()
+        } catch (_: Exception) {
+        }
+        return normalized
+    }
+
+    suspend fun importCustomBackgroundImage(uri: Uri): Result<HomeBackgroundConfig> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = context ?: error("Application context unavailable.")
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOptions)
+            } ?: error("Unable to read selected image.")
+
+            require(boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
+                "Selected file is not a valid image."
+            }
+
+            var sampleSize = 1
+            while (
+                (boundsOptions.outWidth / sampleSize) > MAX_CUSTOM_BG_DIMENSION ||
+                (boundsOptions.outHeight / sampleSize) > MAX_CUSTOM_BG_DIMENSION
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOptions)
+            } ?: error("Failed to decode selected image.")
+
+            val bgDir = File(ctx.filesDir, CUSTOM_BG_DIR_NAME).apply { mkdirs() }
+            // Remove older custom background files to keep storage tidy
+            bgDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.isFile && oldFile.name.startsWith("custom_home_bg_")) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
+            val targetFile = File(bgDir, "custom_home_bg_${System.currentTimeMillis()}.jpg")
+            try {
+                FileOutputStream(targetFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+
+            val current = getHomeBackgroundConfig()
+            saveHomeBackgroundConfig(
+                current.copy(customImagePath = targetFile.absolutePath)
+            )
+        }
+    }
+
+    fun resetHomeBackgroundConfig(): HomeBackgroundConfig {
+        context?.let { ctx ->
+            runCatching {
+                val bgDir = File(ctx.filesDir, CUSTOM_BG_DIR_NAME)
+                if (bgDir.exists()) {
+                    bgDir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name.startsWith("custom_home_bg_")) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
+        }
+        return saveHomeBackgroundConfig(HomeBackgroundConfig.Default)
+    }
+
+    fun isHeartsEnabled(): Boolean {
+        val ctx = context ?: return false
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getBoolean(KEY_HEARTS_ENABLED, false)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun setHeartsEnabled(enabled: Boolean) {
+        val ctx = context ?: return
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putBoolean(KEY_HEARTS_ENABLED, enabled)
+                .putBoolean(KEY_HAS_PROMPTED_HEARTS, true)
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun hasPromptedHeartsChoice(): Boolean {
+        val ctx = context ?: return true
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getBoolean(KEY_HAS_PROMPTED_HEARTS, false)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun setHasPromptedHeartsChoice(prompted: Boolean) {
+        val ctx = context ?: return
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putBoolean(KEY_HAS_PROMPTED_HEARTS, prompted).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     /**
      * Generates a portable JSON backup snapshot.
      * Security (SEC-01 & SEC-05): `syncKey` is strictly excluded from exported JSON payloads.
@@ -135,6 +293,8 @@ class BackupRecoveryManager(
             val habits = dao.getAllHabitsList()
             val logs = dao.getAllLogsSync()
             val appearanceMode = getAppearanceMode()
+            val homeBg = getHomeBackgroundConfig()
+            val heartsEnabled = isHeartsEnabled()
 
             val root = JSONObject()
             root.put("version", 3)
@@ -159,6 +319,10 @@ class BackupRecoveryManager(
 
             val settingsObj = JSONObject().apply {
                 put("appearanceMode", appearanceMode.id)
+                put("homeBgPreset", homeBg.selectedPreset.id)
+                put("homeBgOpacity", homeBg.imageOpacity.toDouble())
+                put("homeBgGradientIntensity", homeBg.gradientIntensity.toDouble())
+                put("heartsEnabled", heartsEnabled)
                 put("morningReminderEnabled", profile.morningReminderEnabled)
                 put("morningReminderTime", profile.morningReminderTime)
                 put("customMorningMessage", profile.customMorningMessage.take(HabitRepository.MAX_SUBTITLE_LENGTH))
@@ -255,6 +419,34 @@ class BackupRecoveryManager(
                 ?.ifBlank { profileObj?.optString("appearanceMode", "") ?: "" }
             if (!importedAppearance.isNullOrBlank()) {
                 setAppearanceMode(AppearanceMode.fromId(importedAppearance))
+            }
+            if (settingsObj != null && settingsObj.has("heartsEnabled")) {
+                setHeartsEnabled(settingsObj.optBoolean("heartsEnabled", false))
+            }
+            if (settingsObj != null && (settingsObj.has("homeBgPreset") || settingsObj.has("homeBgOpacity") || settingsObj.has("homeBgGradientIntensity"))) {
+                val currentBg = getHomeBackgroundConfig()
+                val restoredPreset = if (settingsObj.has("homeBgPreset")) {
+                    BuiltInBackground.fromId(settingsObj.optString("homeBgPreset", currentBg.selectedPreset.id))
+                } else {
+                    currentBg.selectedPreset
+                }
+                val restoredOpacity = if (settingsObj.has("homeBgOpacity")) {
+                    settingsObj.optDouble("homeBgOpacity", currentBg.imageOpacity.toDouble()).toFloat()
+                } else {
+                    currentBg.imageOpacity
+                }
+                val restoredGradient = if (settingsObj.has("homeBgGradientIntensity")) {
+                    settingsObj.optDouble("homeBgGradientIntensity", currentBg.gradientIntensity.toDouble()).toFloat()
+                } else {
+                    currentBg.gradientIntensity
+                }
+                saveHomeBackgroundConfig(
+                    currentBg.copy(
+                        selectedPreset = restoredPreset,
+                        imageOpacity = restoredOpacity,
+                        gradientIntensity = restoredGradient
+                    )
+                )
             }
 
             val existingProfile = dao.getUserProfileSync() ?: UserProfileEntity()

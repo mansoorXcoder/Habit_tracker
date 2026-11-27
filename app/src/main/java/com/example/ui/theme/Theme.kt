@@ -47,7 +47,7 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun HabitFlowTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false, // Enforce consistent monochrome Black & White styling across dialogs & inputs
     dynamicColor: Boolean = false, // Keep false to enforce monochrome consistency
     content: @Composable () -> Unit
 ) {
@@ -70,7 +70,8 @@ fun HabitFlowTheme(
 // Backward compatibility alias
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) = HabitFlowTheme(darkTheme, dynamicColor, content)
+

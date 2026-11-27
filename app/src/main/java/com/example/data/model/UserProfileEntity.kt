@@ -50,3 +50,43 @@ enum class AppearanceMode(val id: String, val label: String) {
     }
 }
 
+enum class BuiltInBackground(val id: String, val label: String) {
+    MISTY_PEAKS("MISTY_PEAKS", "Misty Peaks"),
+    ZEN_OCEAN("ZEN_OCEAN", "Zen Ocean"),
+    ARCHITECTURAL_LIGHT("ARCHITECTURAL_LIGHT", "Warm Stone"),
+    BOTANICAL_MIST("BOTANICAL_MIST", "Botanical"),
+    NONE("NONE", "Minimal");
+
+    companion object {
+        fun fromId(id: String?): BuiltInBackground =
+            entries.find { it.id.equals(id?.trim(), ignoreCase = true) } ?: MISTY_PEAKS
+    }
+}
+
+data class HomeBackgroundConfig(
+    val selectedPreset: BuiltInBackground = BuiltInBackground.MISTY_PEAKS,
+    val customImagePath: String? = null,
+    val imageOpacity: Float = DEFAULT_IMAGE_OPACITY,
+    val gradientIntensity: Float = DEFAULT_GRADIENT_INTENSITY
+) {
+    val isCustomImage: Boolean get() = !customImagePath.isNullOrBlank()
+    val hasImage: Boolean get() = isCustomImage || selectedPreset != BuiltInBackground.NONE
+
+    fun coerced(): HomeBackgroundConfig = copy(
+        imageOpacity = imageOpacity.coerceIn(MIN_OPACITY, MAX_OPACITY),
+        gradientIntensity = gradientIntensity.coerceIn(MIN_GRADIENT, MAX_GRADIENT)
+    )
+
+    companion object {
+        const val DEFAULT_IMAGE_OPACITY = 0.85f
+        const val DEFAULT_GRADIENT_INTENSITY = 0.72f
+        const val MIN_OPACITY = 0.10f
+        const val MAX_OPACITY = 1.0f
+        const val MIN_GRADIENT = 0.25f
+        const val MAX_GRADIENT = 1.0f
+
+        val Default = HomeBackgroundConfig()
+    }
+}
+
+
