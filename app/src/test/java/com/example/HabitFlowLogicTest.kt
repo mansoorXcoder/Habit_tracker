@@ -204,7 +204,7 @@ class HabitFlowLogicTest {
         val logs = listOf(
             HabitLogEntity(habitId = 1, dateString = "2026-10-12", completed = true),
             HabitLogEntity(habitId = 1, dateString = "2026-10-13", completed = true)
-            // 2026-10-14 not completed yet -> 1 missed out of 3 scheduled weekdays
+            // 2026-10-14 is today and not completed yet -> 1 pending today, 0 missed out of 3 scheduled weekdays
             // weekendHabit has 0 scheduled days between Mon..Wed!
         )
 
@@ -218,7 +218,8 @@ class HabitFlowLogicTest {
 
         assertEquals(3, weeklyStats.totalScheduledCount)
         assertEquals(2, weeklyStats.doneCount)
-        assertEquals(1, weeklyStats.missedCount)
+        assertEquals(0, weeklyStats.missedCount)
+        assertEquals(1, weeklyStats.pendingCount)
         assertEquals(67, weeklyStats.completionPercent)
     }
 

@@ -47,8 +47,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,14 +59,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppThemeMode
 import com.example.data.model.AppearanceMode
 import com.example.data.model.FeedbackType
 import com.example.receiver.NotificationHelper
 import com.example.ui.HabitViewModel
 import com.example.ui.components.AddEditHabitBottomSheet
 import com.example.ui.components.HabitBottomBar
+import com.example.ui.components.HabitCompletionCelebrationOverlay
 import com.example.ui.screens.HabitDetailScreen
 import com.example.ui.screens.HabitsListScreen
 import com.example.ui.screens.ProfileScreen
@@ -96,9 +103,7 @@ class MainActivity : ComponentActivity() {
         NotificationHelper.createNotificationChannel(this)
 
         setContent {
-            HabitFlowTheme {
-                MainApp()
-            }
+            MainApp()
         }
     }
 }
@@ -120,8 +125,10 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
     }
 
     val isLoading by habitViewModel.isLoading.collectAsStateWithLifecycle()
+    val themeMode by habitViewModel.themeMode.collectAsStateWithLifecycle()
     val appearanceMode by habitViewModel.appearanceMode.collectAsStateWithLifecycle()
     val homeBackgroundConfig by habitViewModel.homeBackgroundConfig.collectAsStateWithLifecycle()
+    val appLogoConfig by habitViewModel.appLogoConfig.collectAsStateWithLifecycle()
     val heartsEnabled by habitViewModel.heartsEnabled.collectAsStateWithLifecycle()
     val showHeartsOptInPrompt by habitViewModel.showHeartsOptInPrompt.collectAsStateWithLifecycle()
     val logsEnabled by habitViewModel.logsEnabled.collectAsStateWithLifecycle()
@@ -133,33 +140,67 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
     val userProfile by habitViewModel.userProfile.collectAsStateWithLifecycle()
     val completionRateFilter by habitViewModel.completionRateFilter.collectAsStateWithLifecycle()
     val feedbackMessage by habitViewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val celebrationEvent by habitViewModel.celebrationEvent.collectAsStateWithLifecycle()
     val hasNotificationPermission by habitViewModel.hasNotificationPermission.collectAsStateWithLifecycle()
     val isAddEditSheetOpen by habitViewModel.isAddEditSheetOpen.collectAsStateWithLifecycle()
     val habitToEdit by habitViewModel.habitToEdit.collectAsStateWithLifecycle()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                habitViewModel.refreshCurrentDate()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val todayHabits by habitViewModel.todayHabits.collectAsStateWithLifecycle()
     val progressStats by habitViewModel.progressStats.collectAsStateWithLifecycle()
     val allHabits by habitViewModel.allHabits.collectAsStateWithLifecycle()
+    val archivedAndDeletedHabits by habitViewModel.archivedAndDeletedHabits.collectAsStateWithLifecycle()
     val allCategories by habitViewModel.allCategories.collectAsStateWithLifecycle()
     val habitDetailPair by habitViewModel.selectedHabitDetail.collectAsStateWithLifecycle()
 
-    // Apply System Wallpaper vs Black & White background on the Activity window
-    LaunchedEffect(appearanceMode) {
+    val systemIsDark = isSystemInDarkTheme()
+    val isDarkTheme = when (themeMode) {
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+        AppThemeMode.SYSTEM -> systemIsDark
+    }
+
+    // Apply Light/Dark system bars and System Wallpaper vs Monochrome window background
+    LaunchedEffect(appearanceMode, isDarkTheme) {
+        val activity = context as? ComponentActivity
+        if (activity != null) {
+            val barStyle = if (isDarkTheme) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            }
+            activity.enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        }
+
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         if (appearanceMode == AppearanceMode.SYSTEM_WALLPAPER) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.parseColor("#FAFAFA")))
+            val bgHex = if (isDarkTheme) "#0B0B0E" else "#FAFAFA"
+            window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.parseColor(bgHex)))
         }
     }
 
-    // Auto-dismiss success feedback after 3.5 seconds
+    // Auto-dismiss success feedback after 3.5 seconds (5s if Undo action is available)
     LaunchedEffect(feedbackMessage?.id) {
         val current = feedbackMessage ?: return@LaunchedEffect
         if (current.type == FeedbackType.SUCCESS) {
-            delay(3500)
+            delay(if (current.onRetry != null) 5000 else 3500)
             habitViewModel.dismissFeedback()
         }
     }
@@ -172,6 +213,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
         }
     }
 
+    HabitFlowTheme(darkTheme = isDarkTheme) {
     val isWallpaperActive = appearanceMode == AppearanceMode.SYSTEM_WALLPAPER
     val appContainerColor = if (isWallpaperActive) Color.Transparent else MonoBackgroundLight
     val appBoxBgColor = if (isWallpaperActive) MonoBackgroundLight.copy(alpha = 0.68f) else MonoBackgroundLight
@@ -212,7 +254,22 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                             habitViewModel.toggleHabitForDate(habit.id, dateStr)
                         }
                     },
-                    onDeleteHabit = { id -> habitViewModel.deleteHabit(id) }
+                    onLogHabitForDate = { dateStr, value, completed, note, status ->
+                        if (habit != null) {
+                            habitViewModel.logHabitEntry(
+                                habitId = habit.id,
+                                dateString = dateStr,
+                                logValue = value,
+                                completed = completed,
+                                logNote = note,
+                                logStatus = status
+                            )
+                        }
+                    },
+                    onDeleteHabit = { id -> habitViewModel.deleteHabit(id) },
+                    onArchiveHabit = { id -> habitViewModel.archiveHabit(id) },
+                    onPauseHabit = { id -> habitViewModel.pauseHabitForDays(id, days = 3) },
+                    onResumeHabit = { id -> habitViewModel.resumePausedHabit(id) }
                 )
             } else {
                 when (selectedTab) {
@@ -226,6 +283,15 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         isLoading = isLoading,
                         heartsEnabled = heartsEnabled,
                         onToggleHabit = { habitId -> habitViewModel.toggleHabitToday(habitId) },
+                        onLogHabitEntry = { habitId, value, completed, note, status ->
+                            habitViewModel.logHabitEntry(
+                                habitId = habitId,
+                                logValue = value,
+                                completed = completed,
+                                logNote = note,
+                                logStatus = status
+                            )
+                        },
                         onHabitClick = { habitId -> habitViewModel.selectHabit(habitId) },
                         onAddHabitClick = { habitViewModel.openAddHabit() },
                         onSettingsClick = { habitViewModel.selectTab(3) }
@@ -243,24 +309,34 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                         isHabitLimitUnlocked = progressStats.isHabitLimitUnlocked,
                         maxHabitsAllowed = progressStats.maxHabitsAllowed,
                         isLoading = isLoading,
+                        archivedAndDeletedHabits = archivedAndDeletedHabits,
                         onHabitClick = { habitId -> habitViewModel.selectHabit(habitId) },
                         onAddHabitClick = { habitViewModel.openAddHabit() },
                         onEditHabitClick = { h -> habitViewModel.openEditHabit(h) },
                         onDeleteHabitClick = { id -> habitViewModel.deleteHabit(id) },
                         onAddCategoryClick = { name -> habitViewModel.addCustomCategory(name) },
-                        onReorderHabits = { orderedIds -> habitViewModel.reorderHabits(orderedIds) }
+                        onReorderHabits = { orderedIds -> habitViewModel.reorderHabits(orderedIds) },
+                        onRestoreHabitClick = { id -> habitViewModel.restoreHabit(id) }
                     )
                     3 -> ProfileScreen(
                         userName = userName,
                         userProfile = userProfile,
+                        themeMode = themeMode,
+                        onUpdateThemeMode = { mode -> habitViewModel.updateThemeMode(mode) },
                         appearanceMode = appearanceMode,
                         onUpdateAppearanceMode = { mode -> habitViewModel.updateAppearanceMode(mode) },
                         homeBackgroundConfig = homeBackgroundConfig,
                         onSelectBuiltInBackground = { preset -> habitViewModel.selectBuiltInBackground(preset) },
                         onUploadCustomBackground = { uri -> habitViewModel.uploadCustomBackgroundImage(uri) },
-                        onUpdateBackgroundOpacity = { opacity -> habitViewModel.updateBackgroundOpacity(opacity) },
-                        onUpdateBackgroundGradient = { intensity -> habitViewModel.updateBackgroundGradientIntensity(intensity) },
+                        onPreviewBackgroundOpacity = { opacity -> habitViewModel.previewBackgroundOpacity(opacity) },
+                        onPreviewBackgroundGradient = { intensity -> habitViewModel.previewBackgroundGradientIntensity(intensity) },
+                        onCommitBackgroundPreferences = { habitViewModel.commitBackgroundPreferences() },
+                        onRemoveHomeBackground = { habitViewModel.removeHomeBackground() },
                         onResetHomeBackground = { habitViewModel.resetHomeBackground() },
+                        appLogoConfig = appLogoConfig,
+                        onSelectBuiltInLogo = { preset -> habitViewModel.selectBuiltInLogo(preset) },
+                        onUploadCustomLogo = { uri -> habitViewModel.uploadCustomLogoImage(uri) },
+                        onResetAppLogo = { habitViewModel.resetAppLogo() },
                         hasNotificationPermission = hasNotificationPermission,
                         onRequestNotificationPermission = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -372,6 +448,11 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                     }
                 }
             }
+            // Restored Habit Completion Celebration Popup (triggers only when a habit is completed)
+            HabitCompletionCelebrationOverlay(
+                event = celebrationEvent,
+                onDismiss = { habitViewModel.dismissCelebration() }
+            )
         }
     }
 
@@ -380,7 +461,7 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
             habitToEdit = habitToEdit,
             availableCategories = allCategories,
             onDismiss = { habitViewModel.closeAddEditSheet() },
-            onSave = { id, title, subtitle, category, iconName, goal, freq, reminder, reminderEnabled ->
+            onSave = { id, title, subtitle, category, iconName, goal, freq, reminder, reminderEnabled, logType, targetValue, effectiveStartDate ->
                 habitViewModel.saveHabit(
                     id = id,
                     title = title,
@@ -390,7 +471,10 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                     goalDuration = goal,
                     frequency = freq,
                     reminderTime = reminder,
-                    reminderEnabled = reminderEnabled
+                    reminderEnabled = reminderEnabled,
+                    logType = logType,
+                    targetValue = targetValue,
+                    effectiveStartDate = effectiveStartDate
                 )
             },
             onDelete = { id -> habitViewModel.deleteHabit(id) }
@@ -443,5 +527,6 @@ fun MainApp(habitViewModel: HabitViewModel = viewModel()) {
                 }
             }
         )
+    }
     }
 }

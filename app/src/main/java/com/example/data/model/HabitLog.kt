@@ -17,5 +17,13 @@ data class HabitLogEntity(
     val habitId: Long,
     val dateString: String, // Format: YYYY-MM-DD
     val completed: Boolean,
-    val completedAt: Long = System.currentTimeMillis()
-)
+    val completedAt: Long = System.currentTimeMillis(),
+    val logValue: Int = 0,
+    val logNote: String = "",
+    val logStatus: String = "",
+    val targetSnapshot: Int = 0,
+    val logUid: String = ""
+) {
+    val isExplicitlyMissed: Boolean
+        get() = !completed && logStatus.equals(HabitLogType.STATUS_MISSED, ignoreCase = true)
+}

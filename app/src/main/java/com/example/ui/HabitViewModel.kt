@@ -5,13 +5,18 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.model.AppLogoConfig
+import com.example.data.model.AppThemeMode
 import com.example.data.model.AppearanceMode
 import com.example.data.model.BuiltInBackground
+import com.example.data.model.BuiltInLogo
 import com.example.data.model.CategoryEntity
+import com.example.data.model.CompletionCelebrationEvent
 import com.example.data.model.CompletionRateFilter
 import com.example.data.model.FeedbackType
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
+import com.example.data.model.HabitLogType
 import com.example.data.model.HabitWithLog
 import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.ProgressStats
@@ -21,8 +26,10 @@ import com.example.data.repository.AppLogEntry
 import com.example.data.repository.AppLogLevel
 import com.example.data.repository.AppLogger
 import com.example.data.repository.HabitRepository
+import com.example.data.model.HabitLifecycle
 import com.example.receiver.NotificationHelper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +40,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HabitViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,12 +53,18 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    // Appearance mode & Home Background Customization state
+    // Theme, Appearance mode, Home Background & App Logo Customization state
+    private val _themeMode = MutableStateFlow(repository.backupManager.getThemeMode())
+    val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
     private val _appearanceMode = MutableStateFlow(repository.backupManager.getAppearanceMode())
     val appearanceMode: StateFlow<AppearanceMode> = _appearanceMode.asStateFlow()
 
     private val _homeBackgroundConfig = MutableStateFlow(repository.backupManager.getHomeBackgroundConfig())
     val homeBackgroundConfig: StateFlow<HomeBackgroundConfig> = _homeBackgroundConfig.asStateFlow()
+
+    private val _appLogoConfig = MutableStateFlow(repository.backupManager.getAppLogoConfig())
+    val appLogoConfig: StateFlow<AppLogoConfig> = _appLogoConfig.asStateFlow()
 
     // Streaks & Hearts state (ask user before enabling Hearts; configurable in Settings)
     private val _heartsEnabled = MutableStateFlow(repository.backupManager.isHeartsEnabled())
@@ -82,6 +96,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     private val _habitToEdit = MutableStateFlow<HabitEntity?>(null)
     val habitToEdit: StateFlow<HabitEntity?> = _habitToEdit.asStateFlow()
 
+    // Reactive current calendar date (Format: YYYY-MM-DD) for midnight rollover & timezone updates
+    private val _currentDateStr = MutableStateFlow(repository.getTodayDateString())
+    val currentDateStr: StateFlow<String> = _currentDateStr.asStateFlow()
+
     // Calendar selected date (Format: YYYY-MM-DD)
     private val _selectedCalendarDate = MutableStateFlow(repository.getTodayDateString())
     val selectedCalendarDate: StateFlow<String> = _selectedCalendarDate.asStateFlow()
@@ -89,6 +107,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     // UI Feedback (Success, Failure, Retry)
     private val _feedbackMessage = MutableStateFlow<UiFeedbackMessage?>(null)
     val feedbackMessage: StateFlow<UiFeedbackMessage?> = _feedbackMessage.asStateFlow()
+
+    // Completion Celebration Popup event (triggers ONLY when a habit is successfully marked completed)
+    private val _celebrationEvent = MutableStateFlow<CompletionCelebrationEvent?>(null)
+    val celebrationEvent: StateFlow<CompletionCelebrationEvent?> = _celebrationEvent.asStateFlow()
 
     // Notification permission status
     private val _hasNotificationPermission = MutableStateFlow(
@@ -125,6 +147,13 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = emptyList()
         )
 
+    val archivedAndDeletedHabits: StateFlow<List<HabitEntity>> = repository.archivedAndDeletedHabits
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
+        )
+
     val allCategories: StateFlow<List<CategoryEntity>> = repository.allCategories
         .stateIn(
             scope = viewModelScope,
@@ -137,8 +166,11 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.isInitialLoadComplete.first { it }
             combine(
-                repository.getTodayHabits(),
-                repository.getProgressStats(heartsEnabledFlow = _heartsEnabled)
+                _currentDateStr.flatMapLatest { dateStr -> repository.getHabitsForDate(dateStr) },
+                repository.getProgressStatsForDateFlow(
+                    heartsEnabledFlow = _heartsEnabled,
+                    currentDateStrFlow = _currentDateStr
+                )
             ) { habits, stats ->
                 habits to stats
             }.collect { (habits, stats) ->
@@ -146,6 +178,34 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 _progressStats.value = stats
                 _isLoading.value = false
             }
+        }
+        // Midnight rollover observer: wakes up right after local midnight to refresh active date
+        viewModelScope.launch {
+            while (true) {
+                val now = Calendar.getInstance()
+                val nextMidnight = (now.clone() as Calendar).apply {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 1)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val delayMs = (nextMidnight.timeInMillis - now.timeInMillis).coerceIn(5_000L, 86_400_000L)
+                delay(delayMs)
+                refreshCurrentDate()
+            }
+        }
+    }
+
+    fun refreshCurrentDate() {
+        val latestDate = repository.getTodayDateString()
+        if (_currentDateStr.value != latestDate) {
+            val previousDate = _currentDateStr.value
+            _currentDateStr.value = latestDate
+            if (_selectedCalendarDate.value == previousDate) {
+                _selectedCalendarDate.value = latestDate
+            }
+            appLogger.i("Clock", "Date rolled over from $previousDate to $latestDate.")
         }
     }
 
@@ -159,7 +219,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
 
     val selectedHabitDetail: StateFlow<Pair<HabitEntity?, List<HabitLogEntity>>> = combine(
         _selectedHabitId,
-        repository.allHabits,
+        repository.allHabitsIncludingHistory,
         database.habitDao().getAllLogs()
     ) { habitId, habits, allLogs ->
         if (habitId == null) {
@@ -194,6 +254,33 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         _feedbackMessage.value = null
     }
 
+    fun dismissCelebration() {
+        _celebrationEvent.value = null
+    }
+
+    private fun triggerCelebrationForHabit(habit: HabitEntity, loggedSummary: String = "") {
+        val currentToday = _todayHabits.value
+        val alreadyMarkedInList = currentToday.any { it.habit.id == habit.id && it.isCompletedToday }
+        val completedCount = (currentToday.count { it.isCompletedToday } + if (alreadyMarkedInList) 0 else 1)
+            .coerceAtMost(currentToday.size.coerceAtLeast(1))
+        val totalCount = currentToday.size.coerceAtLeast(1)
+        val isPerfect = totalCount > 0 && completedCount >= totalCount
+        val streakDays = _progressStats.value.currentStreakDays
+
+        _celebrationEvent.value = CompletionCelebrationEvent(
+            id = System.nanoTime(),
+            habitTitle = habit.title,
+            habitCategory = habit.category,
+            habitIconName = habit.iconName,
+            logType = habit.resolvedLogType(),
+            loggedSummary = loggedSummary,
+            completedTodayCount = completedCount,
+            totalTodayCount = totalCount,
+            currentStreakDays = streakDays,
+            isPerfectDay = isPerfect
+        )
+    }
+
     fun triggerRetry() {
         val retryFn = _feedbackMessage.value?.onRetry ?: return
         _feedbackMessage.value = null
@@ -202,10 +289,16 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun postSuccess(message: String) {
+    private fun postSuccess(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (suspend () -> Unit)? = null
+    ) {
         _feedbackMessage.value = UiFeedbackMessage(
             message = message,
-            type = FeedbackType.SUCCESS
+            type = FeedbackType.SUCCESS,
+            retryLabel = actionLabel,
+            onRetry = onAction
         )
     }
 
@@ -240,19 +333,83 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleHabitToday(habitId: Long) {
-        val todayStr = repository.getTodayDateString()
+        refreshCurrentDate()
+        val todayStr = _currentDateStr.value
         toggleHabitForDate(habitId, todayStr)
     }
 
     fun toggleHabitForDate(habitId: Long, dateString: String) {
         viewModelScope.launch {
+            val wasAlreadyCompleted = database.habitDao()
+                .getLogForHabitAndDateSync(habitId, dateString)?.completed == true
             val result = repository.toggleHabit(habitId, dateString)
             result.onSuccess { completed ->
                 appLogger.d("Habits", "Toggled habit #$habitId for $dateString -> completed=$completed")
+                // Celebration triggers ONLY on transition from incomplete -> completed
+                if (!wasAlreadyCompleted && completed) {
+                    val habit = allHabits.value.find { it.id == habitId }
+                        ?: _todayHabits.value.find { it.habit.id == habitId }?.habit
+                    if (habit != null) {
+                        val summary = if (habit.resolvedLogType().isQuantitative) {
+                            habit.resolvedLogType().formatValue(habit.resolvedTargetValue())
+                        } else {
+                            "Completed"
+                        }
+                        triggerCelebrationForHabit(habit, summary)
+                    }
+                }
             }.onFailure { err ->
                 appLogger.e("Habits", "Failed to toggle habit #$habitId: ${err.localizedMessage}")
                 postError("Failed to update habit completion: ${err.localizedMessage ?: "Database error"}") {
                     toggleHabitForDate(habitId, dateString)
+                }
+            }
+        }
+    }
+
+    fun logHabitEntry(
+        habitId: Long,
+        dateString: String = _currentDateStr.value,
+        logValue: Int,
+        completed: Boolean,
+        logNote: String = "",
+        logStatus: String = ""
+    ) {
+        viewModelScope.launch {
+            val habit = allHabits.value.find { it.id == habitId }
+                ?: _todayHabits.value.find { it.habit.id == habitId }?.habit
+            val wasAlreadyCompleted = database.habitDao()
+                .getLogForHabitAndDateSync(habitId, dateString)?.completed == true
+            val result = repository.logHabitProgress(
+                habitId = habitId,
+                dateString = dateString,
+                logValue = logValue,
+                completed = completed,
+                logNote = logNote,
+                logStatus = logStatus
+            )
+            result.onSuccess { savedLog ->
+                val logType = habit?.resolvedLogType() ?: HabitLogType.CHECK
+                appLogger.i(
+                    "Habits",
+                    "Logged habit #$habitId ($dateString): type=${logType.id}, value=${savedLog.logValue}, completed=${savedLog.completed}, status=${savedLog.logStatus}"
+                )
+                if (!wasAlreadyCompleted && savedLog.completed && habit != null) {
+                    val summary = when {
+                        logType == HabitLogType.DONE_MISSED -> "Marked Done"
+                        logType.isQuantitative -> logType.formatValue(savedLog.logValue)
+                        else -> "Completed"
+                    }
+                    triggerCelebrationForHabit(habit, summary)
+                } else if (savedLog.isExplicitlyMissed) {
+                    postSuccess("Logged '${habit?.title ?: "Habit"}' as Missed.")
+                } else if (logType.isQuantitative && savedLog.logValue > 0) {
+                    postSuccess("Saved ${logType.formatProgress(savedLog.logValue, habit?.resolvedTargetValue() ?: 1)}.")
+                }
+            }.onFailure { err ->
+                appLogger.e("Habits", "Failed to save log for habit #$habitId: ${err.localizedMessage}")
+                postError(err.localizedMessage ?: "Could not save habit log.") {
+                    logHabitEntry(habitId, dateString, logValue, completed, logNote, logStatus)
                 }
             }
         }
@@ -300,9 +457,14 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         goalDuration: String,
         frequency: String,
         reminderTime: String,
-        reminderEnabled: Boolean
+        reminderEnabled: Boolean,
+        logType: String = HabitLogType.CHECK.id,
+        targetValue: Int = 1,
+        effectiveStartDate: String = ""
     ) {
         viewModelScope.launch {
+            val resolvedType = HabitLogType.fromId(logType)
+            val safeTarget = if (resolvedType.isQuantitative) targetValue else 1
             val habit = HabitEntity(
                 id = id,
                 title = title.trim(),
@@ -312,7 +474,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 goalDuration = goalDuration.trim(),
                 frequency = frequency.trim(),
                 reminderTime = reminderTime.trim(),
-                reminderEnabled = reminderEnabled
+                reminderEnabled = reminderEnabled,
+                logType = resolvedType.id,
+                targetValue = safeTarget,
+                effectiveStartDate = effectiveStartDate.trim()
             )
 
             val saveResult: Result<Long> = if (id == 0L) {
@@ -339,7 +504,20 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 postSuccess(if (id == 0L) "Habit '${habit.title}' created & saved." else "Habit '${habit.title}' updated.")
             }.onFailure { err ->
                 postError(err.localizedMessage ?: "Could not save habit.") {
-                    saveHabit(id, title, subtitle, category, iconName, goalDuration, frequency, reminderTime, reminderEnabled)
+                    saveHabit(
+                        id = id,
+                        title = title,
+                        subtitle = subtitle,
+                        category = category,
+                        iconName = iconName,
+                        goalDuration = goalDuration,
+                        frequency = frequency,
+                        reminderTime = reminderTime,
+                        reminderEnabled = reminderEnabled,
+                        logType = logType,
+                        targetValue = targetValue,
+                        effectiveStartDate = effectiveStartDate
+                    )
                 }
             }
         }
@@ -353,11 +531,78 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedHabitId.value = null
                 }
                 closeAddEditSheet()
-                postSuccess("Habit deleted.")
+                appLogger.i("Habits", "Soft-deleted habit #$habitId (history preserved).")
+                postSuccess(
+                    message = "Habit deleted. Past history preserved.",
+                    actionLabel = "Undo"
+                ) {
+                    restoreHabit(habitId)
+                }
             }.onFailure { err ->
                 postError("Failed to delete habit: ${err.localizedMessage ?: "Unknown error"}") {
                     deleteHabit(habitId)
                 }
+            }
+        }
+    }
+
+    fun archiveHabit(habitId: Long) {
+        viewModelScope.launch {
+            NotificationHelper.cancelReminder(getApplication(), habitId)
+            repository.archiveHabit(habitId).onSuccess {
+                if (_selectedHabitId.value == habitId) {
+                    _selectedHabitId.value = null
+                }
+                appLogger.i("Habits", "Archived habit #$habitId.")
+                postSuccess(
+                    message = "Habit archived. Past progress preserved.",
+                    actionLabel = "Undo"
+                ) {
+                    restoreHabit(habitId)
+                }
+            }.onFailure { err ->
+                postError("Failed to archive habit: ${err.localizedMessage ?: "Unknown error"}")
+            }
+        }
+    }
+
+    fun restoreHabit(habitId: Long) {
+        viewModelScope.launch {
+            val target = database.habitDao().getHabitByIdSync(habitId)
+            val result = if (target?.isDeleted == true) {
+                repository.restoreDeletedHabit(habitId)
+            } else {
+                repository.restoreArchivedHabit(habitId)
+            }
+            result.onSuccess {
+                appLogger.i("Habits", "Restored habit #$habitId.")
+                postSuccess("Habit restored.")
+            }.onFailure { err ->
+                postError(err.localizedMessage ?: "Could not restore habit.")
+            }
+        }
+    }
+
+    fun pauseHabitForDays(habitId: Long, days: Int = 3) {
+        viewModelScope.launch {
+            val todayStr = _currentDateStr.value
+            val endStr = HabitLifecycle.addDays(todayStr, (days - 1).coerceAtLeast(0))
+            repository.pauseHabit(habitId, todayStr, endStr).onSuccess {
+                appLogger.i("Habits", "Paused habit #$habitId from $todayStr to $endStr.")
+                postSuccess("Habit paused for $days days (excluded from missed counts).")
+            }.onFailure { err ->
+                postError(err.localizedMessage ?: "Could not pause habit.")
+            }
+        }
+    }
+
+    fun resumePausedHabit(habitId: Long) {
+        viewModelScope.launch {
+            repository.resumePausedHabit(habitId).onSuccess {
+                appLogger.i("Habits", "Resumed paused habit #$habitId.")
+                postSuccess("Habit resumed.")
+            }.onFailure { err ->
+                postError(err.localizedMessage ?: "Could not resume habit.")
             }
         }
     }
@@ -473,6 +718,13 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateThemeMode(mode: AppThemeMode) {
+        repository.backupManager.setThemeMode(mode)
+        _themeMode.value = mode
+        appLogger.i("Settings", "Theme changed to ${mode.label}.")
+        postSuccess("Theme set to ${mode.label} mode.")
+    }
+
     fun updateAppearanceMode(mode: AppearanceMode) {
         repository.backupManager.setAppearanceMode(mode)
         _appearanceMode.value = mode
@@ -500,23 +752,43 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 postSuccess("Custom background applied.")
             }.onFailure { err ->
                 appLogger.e("Appearance", "Custom background upload failed: ${err.localizedMessage}")
-                postError("Could not load selected image: ${err.localizedMessage ?: "Invalid image"}")
+                postError(err.localizedMessage ?: "Could not load selected image.")
             }
         }
     }
 
+    fun previewBackgroundOpacity(opacity: Float) {
+        _homeBackgroundConfig.value = _homeBackgroundConfig.value
+            .copy(imageOpacity = opacity)
+            .coerced()
+    }
+
+    fun previewBackgroundGradientIntensity(intensity: Float) {
+        _homeBackgroundConfig.value = _homeBackgroundConfig.value
+            .copy(gradientIntensity = intensity)
+            .coerced()
+    }
+
+    fun commitBackgroundPreferences() {
+        val saved = repository.backupManager.saveHomeBackgroundConfig(_homeBackgroundConfig.value)
+        _homeBackgroundConfig.value = saved
+    }
+
     fun updateBackgroundOpacity(opacity: Float) {
-        val updated = repository.backupManager.saveHomeBackgroundConfig(
-            _homeBackgroundConfig.value.copy(imageOpacity = opacity)
-        )
-        _homeBackgroundConfig.value = updated
+        previewBackgroundOpacity(opacity)
+        commitBackgroundPreferences()
     }
 
     fun updateBackgroundGradientIntensity(intensity: Float) {
-        val updated = repository.backupManager.saveHomeBackgroundConfig(
-            _homeBackgroundConfig.value.copy(gradientIntensity = intensity)
-        )
-        _homeBackgroundConfig.value = updated
+        previewBackgroundGradientIntensity(intensity)
+        commitBackgroundPreferences()
+    }
+
+    fun removeHomeBackground() {
+        val removed = repository.backupManager.removeHomeBackgroundConfig()
+        _homeBackgroundConfig.value = removed
+        appLogger.i("Appearance", "Home background removed.")
+        postSuccess("Home background removed.")
     }
 
     fun resetHomeBackground() {
@@ -524,6 +796,35 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         _homeBackgroundConfig.value = reset
         appLogger.i("Appearance", "Home background reset to default.")
         postSuccess("Home background reset to default.")
+    }
+
+    fun selectBuiltInLogo(preset: BuiltInLogo) {
+        val updated = repository.backupManager.saveAppLogoConfig(
+            AppLogoConfig(selectedPreset = preset, customImagePath = null)
+        )
+        _appLogoConfig.value = updated
+        appLogger.i("Appearance", "App logo set to ${preset.label}.")
+        postSuccess("App logo updated to ${preset.label}.")
+    }
+
+    fun uploadCustomLogoImage(uri: Uri) {
+        viewModelScope.launch {
+            repository.backupManager.importCustomLogoImage(uri).onSuccess { updated ->
+                _appLogoConfig.value = updated
+                appLogger.i("Appearance", "Custom app logo uploaded.")
+                postSuccess("Custom app logo saved.")
+            }.onFailure { err ->
+                appLogger.e("Appearance", "Custom logo upload failed: ${err.localizedMessage}")
+                postError(err.localizedMessage ?: "Could not load selected logo image.")
+            }
+        }
+    }
+
+    fun resetAppLogo() {
+        val reset = repository.backupManager.resetAppLogoConfig()
+        _appLogoConfig.value = reset
+        appLogger.i("Appearance", "App logo reset to default.")
+        postSuccess("App logo reset to default.")
     }
 
     fun completeHeartsPrompt(enableHearts: Boolean) {
@@ -591,8 +892,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun importBackupJson(jsonString: String) {
         viewModelScope.launch {
             repository.backupManager.restoreFromSnapshotJson(jsonString).onSuccess { count ->
+                _themeMode.value = repository.backupManager.getThemeMode()
                 _appearanceMode.value = repository.backupManager.getAppearanceMode()
                 _homeBackgroundConfig.value = repository.backupManager.getHomeBackgroundConfig()
+                _appLogoConfig.value = repository.backupManager.getAppLogoConfig()
                 _heartsEnabled.value = repository.backupManager.isHeartsEnabled()
                 appLogger.i("Backup", "Restored $count habits from backup snapshot.")
                 postSuccess("Successfully recovered $count habits, history, and settings!")

@@ -97,9 +97,10 @@ fun DonutRateChart(
     size: Dp = 110.dp,
     strokeWidth: Dp = 12.dp,
     trackColor: Color = MonoBorder,
-    progressColor: Color = MonoBlack
+    progressColor: Color = MonoBlack,
+    hasActivity: Boolean = true
 ) {
-    val progress = (percentage.toFloat() / 100f).coerceIn(0f, 1f)
+    val progress = if (hasActivity) (percentage.toFloat() / 100f).coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
         animationSpec = tween(durationMillis = 900),
@@ -141,18 +142,33 @@ fun DonutRateChart(
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "$percentage%",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MonoBlack
-            )
-            Text(
-                text = "Overall",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = MonoGrayMedium
-            )
+            if (hasActivity) {
+                Text(
+                    text = "$percentage%",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
+                )
+                Text(
+                    text = "Overall",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MonoGrayMedium
+                )
+            } else {
+                Text(
+                    text = "No",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoGrayMedium
+                )
+                Text(
+                    text = "Activity",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MonoGrayMedium
+                )
+            }
         }
     }
 }

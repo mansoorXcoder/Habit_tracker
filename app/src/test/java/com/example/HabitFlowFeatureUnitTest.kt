@@ -388,15 +388,226 @@ class HabitFlowFeatureUnitTest {
         assertEquals(com.example.data.model.HomeBackgroundConfig.MAX_OPACITY, clamped.imageOpacity, 0.001f)
         assertEquals(com.example.data.model.HomeBackgroundConfig.MIN_GRADIENT, clamped.gradientIntensity, 0.001f)
 
-        val minimal = com.example.data.model.HomeBackgroundConfig(
-            selectedPreset = com.example.data.model.BuiltInBackground.NONE,
-            customImagePath = null
-        )
+        val minimal = com.example.data.model.HomeBackgroundConfig.Removed
         assertFalse(minimal.hasImage)
+        assertFalse(minimal.isCustomImage)
+        assertEquals(com.example.data.model.BuiltInBackground.NONE, minimal.selectedPreset)
         assertEquals(
             com.example.data.model.BuiltInBackground.MISTY_PEAKS,
             com.example.data.model.BuiltInBackground.fromId("invalid_preset")
         )
     }
+
+    @Test
+    fun `AppThemeMode and Light vs Dark palettes provide distinct high-contrast themes`() {
+        assertEquals(com.example.data.model.AppThemeMode.LIGHT, com.example.data.model.AppThemeMode.fromId("light"))
+        assertEquals(com.example.data.model.AppThemeMode.DARK, com.example.data.model.AppThemeMode.fromId("DARK"))
+        assertEquals(com.example.data.model.AppThemeMode.SYSTEM, com.example.data.model.AppThemeMode.fromId("system"))
+        assertEquals(com.example.data.model.AppThemeMode.LIGHT, com.example.data.model.AppThemeMode.fromId("unknown"))
+
+        val light = com.example.ui.theme.LightHabitColors
+        val dark = com.example.ui.theme.DarkHabitColors
+        assertFalse(light.isDark)
+        assertTrue(dark.isDark)
+        assertTrue(light.background != dark.background)
+        assertTrue(light.surface != dark.surface)
+        assertTrue(light.inkPrimary != dark.inkPrimary)
+        assertTrue(light.border != dark.border)
+        assertTrue(light.heatmap0 != dark.heatmap0)
+        assertTrue(light.heatmap4 != dark.heatmap4)
+    }
+
+    @Test
+    fun `AppLogoConfig resolves bundled log emblems and upload validation constants`() {
+        val defaultLogo = com.example.data.model.AppLogoConfig.Default
+        assertEquals(com.example.data.model.BuiltInLogo.HEARTBEAT, defaultLogo.selectedPreset)
+        assertFalse(defaultLogo.isCustomLogo)
+
+        val customLogo = defaultLogo.copy(customImagePath = "/files/logos/custom.png")
+        assertTrue(customLogo.isCustomLogo)
+
+        assertEquals(com.example.data.model.BuiltInLogo.WINGS, com.example.data.model.BuiltInLogo.fromId("wings"))
+        assertEquals(com.example.data.model.BuiltInLogo.HEARTBEAT, com.example.data.model.BuiltInLogo.fromId("invalid"))
+
+        assertTrue("image/jpeg" in com.example.data.repository.BackupRecoveryManager.SUPPORTED_IMAGE_MIME_TYPES)
+        assertTrue("image/png" in com.example.data.repository.BackupRecoveryManager.SUPPORTED_IMAGE_MIME_TYPES)
+        assertTrue("image/webp" in com.example.data.repository.BackupRecoveryManager.SUPPORTED_IMAGE_MIME_TYPES)
+        assertEquals(10L * 1024L * 1024L, com.example.data.repository.BackupRecoveryManager.MAX_IMAGE_UPLOAD_BYTES)
+    }
+
+    @Test
+    fun `default categories include Entertainment and Spiritual while preserving all existing categories`() {
+        val defaultNames = com.example.data.db.SampleDataPreloader.defaultCategories.map { it.name }
+        assertTrue("Productivity" in defaultNames)
+        assertTrue("Health" in defaultNames)
+        assertTrue("Learning" in defaultNames)
+        assertTrue("Lifestyle" in defaultNames)
+        assertTrue("Fitness" in defaultNames)
+        assertTrue("Mindfulness" in defaultNames)
+        assertTrue("Entertainment" in defaultNames)
+        assertTrue("Spiritual" in defaultNames)
+        assertEquals(8, defaultNames.size)
+
+        val iconGroupNames = com.example.ui.components.HabitIcons.iconGroups.map { it.categoryName }
+        assertEquals(defaultNames, iconGroupNames)
+        assertEquals(64, com.example.ui.components.HabitIcons.allIconKeys.size)
+
+        // Verify distinct Light & Dark colorful styles exist for every category including new ones
+        defaultNames.forEach { cat ->
+            val lightStyle = com.example.ui.components.HabitIcons.getCategoryColorStyle(cat, isDark = false)
+            val darkStyle = com.example.ui.components.HabitIcons.getCategoryColorStyle(cat, isDark = true)
+            assertTrue("Light and dark accents should adapt for $cat", lightStyle.accent != darkStyle.accent)
+            assertTrue("Light and dark containers should adapt for $cat", lightStyle.containerBg != darkStyle.containerBg)
+            assertTrue(com.example.ui.components.HabitIcons.getDefaultIconForCategory(cat).isNotBlank())
+        }
+    }
+
+    @Test
+    fun `all 7 HabitLogTypes resolve, format, validate bounds, and preserve legacy defaults`() {
+        val allTypes = com.example.data.model.HabitLogType.entries
+        assertEquals(7, allTypes.size)
+        assertEquals(
+            setOf("check", "minutes", "points", "chapters", "done_missed", "ideas", "problems"),
+            allTypes.map { it.id }.toSet()
+        )
+
+        // Legacy defaults remain backward-compatible with Check-off
+        val legacyHabit = HabitEntity(title = "Legacy Walk")
+        assertEquals(com.example.data.model.HabitLogType.CHECK, legacyHabit.resolvedLogType())
+        assertEquals(1, legacyHabit.resolvedTargetValue())
+        assertEquals(com.example.data.model.HabitLogType.CHECK, com.example.data.model.HabitLogType.fromId("unknown"))
+
+        // Target & log value validation
+        assertTrue(com.example.data.model.HabitLogType.validateTarget(com.example.data.model.HabitLogType.MINUTES, 30).isSuccess)
+        assertTrue(com.example.data.model.HabitLogType.validateTarget(com.example.data.model.HabitLogType.MINUTES, 0).isFailure)
+        assertTrue(com.example.data.model.HabitLogType.validateTarget(com.example.data.model.HabitLogType.CHAPTERS, 20000).isFailure)
+        assertTrue(com.example.data.model.HabitLogType.validateLogValue(com.example.data.model.HabitLogType.IDEAS, -1).isFailure)
+        assertTrue(com.example.data.model.HabitLogType.validateLogValue(com.example.data.model.HabitLogType.PROBLEMS, 5).isSuccess)
+
+        // Formatting checks
+        assertEquals("30 min", com.example.data.model.HabitLogType.MINUTES.formatValue(30))
+        assertEquals("1 chapter", com.example.data.model.HabitLogType.CHAPTERS.formatValue(1))
+        assertEquals("3 chapters", com.example.data.model.HabitLogType.CHAPTERS.formatValue(3))
+        assertEquals("15 / 30 min", com.example.data.model.HabitLogType.MINUTES.formatProgress(15, 30))
+        assertEquals("100 pts", com.example.data.model.HabitLogType.POINTS.formatTargetGoal(100))
+    }
+
+    @Test
+    fun `logHabitProgress persists Minutes, Done-Missed, Ideas, and aggregates logTypeSummaries`() = runBlocking {
+        val dao = FakeHabitDao()
+        val repo = HabitRepository(dao, CoroutineScope(Dispatchers.Unconfined), context = null, autoInit = false)
+
+        val minutesId = repo.addHabit(
+            HabitEntity(
+                title = "Meditation",
+                category = "Spiritual",
+                iconName = "spiritual",
+                logType = com.example.data.model.HabitLogType.MINUTES.id,
+                targetValue = 20
+            )
+        ).getOrThrow()
+
+        val doneMissedId = repo.addHabit(
+            HabitEntity(
+                title = "No Late Snacks",
+                category = "Health",
+                iconName = "restaurant",
+                logType = com.example.data.model.HabitLogType.DONE_MISSED.id,
+                targetValue = 1
+            )
+        ).getOrThrow()
+
+        val ideasId = repo.addHabit(
+            HabitEntity(
+                title = "Brainstorm Notes",
+                category = "Entertainment",
+                iconName = "movie",
+                logType = com.example.data.model.HabitLogType.IDEAS.id,
+                targetValue = 3
+            )
+        ).getOrThrow()
+
+        // Partial minutes entry: saved, not yet completed (10 < 20)
+        val partialMinutes = repo.logHabitProgress(
+            habitId = minutesId,
+            dateString = "2026-10-05",
+            logValue = 10,
+            completed = false,
+            logNote = "Morning breathing"
+        ).getOrThrow()
+        assertFalse(partialMinutes.completed)
+        assertEquals(10, partialMinutes.logValue)
+
+        // Reaching target marks completed (25 >= 20)
+        val fullMinutes = repo.logHabitProgress(
+            habitId = minutesId,
+            dateString = "2026-10-06",
+            logValue = 25,
+            completed = true,
+            logNote = "Deep focus session"
+        ).getOrThrow()
+        assertTrue(fullMinutes.completed)
+        assertEquals(25, fullMinutes.logValue)
+
+        // Done / Missed: explicit Missed then Done
+        val missedEntry = repo.logHabitProgress(
+            habitId = doneMissedId,
+            dateString = "2026-10-05",
+            logValue = 0,
+            completed = false,
+            logStatus = com.example.data.model.HabitLogType.STATUS_MISSED
+        ).getOrThrow()
+        assertFalse(missedEntry.completed)
+        assertTrue(missedEntry.isExplicitlyMissed)
+
+        val doneEntry = repo.logHabitProgress(
+            habitId = doneMissedId,
+            dateString = "2026-10-06",
+            logValue = 1,
+            completed = true,
+            logStatus = com.example.data.model.HabitLogType.STATUS_DONE
+        ).getOrThrow()
+        assertTrue(doneEntry.completed)
+        assertFalse(doneEntry.isExplicitlyMissed)
+
+        // Ideas entry: 4 ideas (>= 3 target)
+        val ideasEntry = repo.logHabitProgress(
+            habitId = ideasId,
+            dateString = "2026-10-06",
+            logValue = 4,
+            completed = true,
+            logNote = "Short film concepts"
+        ).getOrThrow()
+        assertTrue(ideasEntry.completed)
+        assertEquals(4, ideasEntry.logValue)
+
+        // Negative values must fail validation
+        val invalidEntry = repo.logHabitProgress(
+            habitId = ideasId,
+            dateString = "2026-10-06",
+            logValue = -5,
+            completed = false
+        )
+        assertTrue(invalidEntry.isFailure)
+
+        // Aggregate progress statistics across log types
+        val summaries = repo.buildLogTypeSummaries(
+            habits = dao.getAllHabitsList(),
+            validLogs = dao.getAllLogsSync()
+        )
+        val minutesSummary = summaries.first { it.logType == com.example.data.model.HabitLogType.MINUTES }
+        assertEquals(35, minutesSummary.totalLoggedValue)
+        assertEquals(1, minutesSummary.completedEntries)
+
+        val doneMissedSummary = summaries.first { it.logType == com.example.data.model.HabitLogType.DONE_MISSED }
+        assertEquals(1, doneMissedSummary.completedEntries)
+        assertEquals(1, doneMissedSummary.missedEntries)
+
+        val ideasSummary = summaries.first { it.logType == com.example.data.model.HabitLogType.IDEAS }
+        assertEquals(4, ideasSummary.totalLoggedValue)
+        assertEquals(1, ideasSummary.completedEntries)
+    }
 }
+
+
 

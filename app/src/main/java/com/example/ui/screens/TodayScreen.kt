@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -50,30 +53,38 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import com.example.data.model.HabitLogType
 import com.example.data.model.HabitWithLog
 import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.ProgressStats
 import com.example.data.model.UserProfileEntity
 import com.example.ui.components.CircularProgressGauge
 import com.example.ui.components.HabitIconBadge
+import com.example.ui.components.HabitIcons
+import com.example.ui.components.HabitLogEntryDialog
 import com.example.ui.components.HomeBackgroundBackdrop
+import com.example.ui.components.LogTypeTagPill
 import com.example.ui.components.readableHeroTextShadow
+import com.example.ui.theme.AccentError
+import com.example.ui.theme.AccentErrorBg
 import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.AccentHeartBg
+import com.example.ui.theme.IsDarkTheme
 import com.example.ui.theme.MonoBackgroundLight
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
@@ -99,15 +110,18 @@ fun TodayScreen(
     heartsEnabled: Boolean = true,
     isLoading: Boolean = false,
     onToggleHabit: (Long) -> Unit,
+    onLogHabitEntry: (habitId: Long, logValue: Int, completed: Boolean, logNote: String, logStatus: String) -> Unit = { _, _, _, _, _ -> },
     onHabitClick: (Long) -> Unit,
     onAddHabitClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val totalCount = todayHabits.size
-    val completedCount = todayHabits.count { it.isCompletedToday }
+    var habitForLogEntry by remember { mutableStateOf<HabitWithLog?>(null) }
+    val scheduledTodayHabits = remember(todayHabits) { todayHabits.filter { it.isScheduledToday } }
+    val totalCount = scheduledTodayHabits.size
+    val completedCount = scheduledTodayHabits.count { it.isCompletedToday }
     val progressFloat = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
-    val todayPercent = (progressFloat * 100f).roundToInt()
+    val todayPercent = (progressFloat * 100f).roundToInt().coerceIn(0, 100)
     val animatedLinearProgress by animateFloatAsState(
         targetValue = progressFloat,
         label = "linear_progress"
@@ -154,7 +168,7 @@ fun TodayScreen(
             }
         }
     }
-    val heroTextShadow = remember { readableHeroTextShadow() }
+    val heroTextShadow = readableHeroTextShadow()
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -193,42 +207,13 @@ fun TodayScreen(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(top = 12.dp, bottom = 6.dp)
                 ) {
-                    // Top utility bar: App Logo + Lives/Streak Pills + Settings
+                    // Top utility bar: Empty left area + Lives/Streak Pills & Settings on the right
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.testTag("home_app_logo")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MonoBlack),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                    contentDescription = "HabitFlow Logo",
-                                    tint = MonoWhite,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "HabitFlow",
-                                style = TextStyle(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.3).sp,
-                                    color = MonoBlack,
-                                    shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
-                                )
-                            )
-                        }
+                        Spacer(modifier = Modifier.weight(1f))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -277,7 +262,7 @@ fun TodayScreen(
                                 Icon(
                                     imageVector = Icons.Default.LocalFireDepartment,
                                     contentDescription = "Streak",
-                                    tint = MonoBlack,
+                                    tint = Color(0xFFF97316),
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -392,7 +377,11 @@ fun TodayScreen(
                             Spacer(modifier = Modifier.height(4.dp))
 
                             Text(
-                                text = "$completedCount of $totalCount habits completed ($todayPercent%)",
+                                text = if (totalCount > 0) {
+                                    "$completedCount of $totalCount habits completed ($todayPercent%)"
+                                } else {
+                                    "No Activity · No habits scheduled today"
+                                },
                                 fontSize = 12.sp,
                                 color = MonoGrayMedium
                             )
@@ -414,7 +403,7 @@ fun TodayScreen(
 
                             // Streak Eligibility Status (70% vs 100%)
                             val streakStatusText = when {
-                                totalCount == 0 -> "Add a habit to start your streak"
+                                totalCount == 0 -> "Rest day · Unscheduled days won't break your streak"
                                 todayPercent >= 100 -> "★ 100% Perfect Day & Daily Streak unlocked!"
                                 todayPercent >= 70 -> "✓ 70% Daily Streak qualified! Complete all for a Perfect Day"
                                 else -> "Reach 70% today to qualify for your daily streak"
@@ -560,14 +549,37 @@ fun TodayScreen(
             items(todayHabits, key = { it.habit.id }) { item ->
                 val habit = item.habit
                 val isDone = item.isCompletedToday
+                val logType = habit.resolvedLogType()
+                val target = habit.resolvedTargetValue()
+                val isMissed = item.isExplicitlyMissedToday
+                val categoryStyle = HabitIcons.getCategoryColorStyle(habit.category, IsDarkTheme)
+                val logStyle = HabitIcons.getLogTypeColorStyle(logType, IsDarkTheme)
 
                 val checkBgColor by animateColorAsState(
-                    targetValue = if (isDone) MonoBlack else MonoWhite,
+                    targetValue = when {
+                        isDone -> categoryStyle.accent
+                        isMissed -> AccentErrorBg
+                        logType.isQuantitative && item.todayLogValue > 0 -> logStyle.containerBg
+                        else -> MonoWhite
+                    },
                     label = "check_bg"
                 )
                 val checkBorderColor by animateColorAsState(
-                    targetValue = if (isDone) MonoBlack else MonoBorder,
+                    targetValue = when {
+                        isDone -> categoryStyle.accent
+                        isMissed -> AccentError
+                        logType.isQuantitative && item.todayLogValue > 0 -> logStyle.accent
+                        else -> MonoBorder
+                    },
                     label = "check_border"
+                )
+                val checkScale by animateFloatAsState(
+                    targetValue = if (isDone) 1.07f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "check_scale"
                 )
 
                 Card(
@@ -577,17 +589,21 @@ fun TodayScreen(
                         .testTag("habit_item_${habit.id}"),
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
+                    border = BorderStroke(
+                        width = if (isDone) 1.2.dp else 1.dp,
+                        color = if (isDone) categoryStyle.border else MonoBorder
+                    ),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         HabitIconBadge(
                             iconName = habit.iconName,
+                            category = habit.category,
                             size = 46.dp,
                             iconSize = 22.dp,
                             isSelected = isDone
@@ -595,7 +611,7 @@ fun TodayScreen(
 
                         Spacer(modifier = Modifier.width(14.dp))
 
-                        // Structured Column displaying Title, Description, AND Duration + Reminder Time together without overlap
+                        // Structured Column displaying Title, Description, AND Log Progress / Duration / Reminder Time together without overlap
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -623,6 +639,44 @@ fun TodayScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                // Tailored Log Type Progress / Status badge for non-Check-off log types
+                                if (logType != HabitLogType.CHECK) {
+                                    if (isMissed) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(AccentErrorBg)
+                                                .border(BorderStroke(1.dp, AccentError.copy(alpha = 0.5f)), RoundedCornerShape(8.dp))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = null,
+                                                tint = AccentError,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = "Missed",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = AccentError
+                                            )
+                                        }
+                                    } else {
+                                        val pillText = if (logType == HabitLogType.DONE_MISSED) {
+                                            if (isDone) "Done" else "Done / Missed"
+                                        } else {
+                                            logType.formatProgress(item.todayLogValue, target)
+                                        }
+                                        LogTypeTagPill(
+                                            logType = logType,
+                                            textOverride = pillText
+                                        )
+                                    }
+                                }
+
                                 // Goal duration badge
                                 if (habit.goalDuration.isNotBlank()) {
                                     Row(
@@ -675,33 +729,65 @@ fun TodayScreen(
                                     }
                                 }
                             }
+
+                            if (item.todayLogNote.isNotBlank()) {
+                                Text(
+                                    text = "“${item.todayLogNote}”",
+                                    fontSize = 11.sp,
+                                    color = MonoGrayMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.width(12.dp))
 
-                        // Accessible 48dp minimum touch target wrapper around checkbox
+                        // Accessible 48dp minimum touch target wrapper around completion/log action button
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onToggleHabit(habit.id) }
+                                .clickable {
+                                    if (logType == HabitLogType.CHECK) {
+                                        onToggleHabit(habit.id)
+                                    } else {
+                                        habitForLogEntry = item
+                                    }
+                                }
                                 .testTag("toggle_habit_${habit.id}"),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(30.dp)
+                                    .graphicsLayer {
+                                        scaleX = checkScale
+                                        scaleY = checkScale
+                                    }
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(checkBgColor)
-                                    .border(BorderStroke(1.5.dp, checkBorderColor), RoundedCornerShape(8.dp)),
+                                    .border(BorderStroke(1.5.dp, checkBorderColor), RoundedCornerShape(9.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isDone) {
-                                    Icon(
+                                when {
+                                    isDone -> Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Completed",
-                                        tint = MonoWhite,
+                                        tint = categoryStyle.onAccent,
                                         modifier = Modifier.size(17.dp)
+                                    )
+                                    isMissed -> Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Missed",
+                                        tint = AccentError,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    logType != HabitLogType.CHECK -> Icon(
+                                        imageVector = HabitIcons.getLogTypeIcon(logType),
+                                        contentDescription = "Log ${logType.label}",
+                                        tint = logStyle.accent,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -715,6 +801,22 @@ fun TodayScreen(
             }
         }
     }
+
+    habitForLogEntry?.let { activeItem ->
+        HabitLogEntryDialog(
+            habit = activeItem.habit,
+            dateLabel = dateDisplay,
+            initialValue = activeItem.todayLogValue,
+            initialCompleted = activeItem.isCompletedToday,
+            initialStatus = activeItem.todayLogStatus,
+            initialNote = activeItem.todayLogNote,
+            onDismiss = { habitForLogEntry = null },
+            onSaveLog = { value, completed, note, status ->
+                onLogHabitEntry(activeItem.habit.id, value, completed, note, status)
+                habitForLogEntry = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -727,7 +829,7 @@ private fun TodayLoadingSkeleton(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val heroTextShadow = remember { readableHeroTextShadow() }
+    val heroTextShadow = readableHeroTextShadow()
 
     BoxWithConstraints(
         modifier = modifier
@@ -764,35 +866,10 @@ private fun TodayLoadingSkeleton(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MonoBlack),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                contentDescription = "HabitFlow Logo",
-                                tint = MonoWhite,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "HabitFlow",
-                            style = TextStyle(
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack,
-                                shadow = if (homeBackgroundConfig.hasImage) heroTextShadow else null
-                            )
-                        )
-                    }
+                    Spacer(modifier = Modifier.weight(1f))
 
                     IconButton(
                         onClick = onSettingsClick,

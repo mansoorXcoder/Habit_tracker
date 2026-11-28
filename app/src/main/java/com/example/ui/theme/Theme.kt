@@ -8,49 +8,54 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = MonoWhite,
-    onPrimary = MonoBlack,
-    primaryContainer = MonoDarkGray,
-    onPrimaryContainer = MonoWhite,
-    secondary = MonoGrayLight,
-    onSecondary = MonoBlack,
-    background = HabitBackgroundDark,
-    onBackground = HabitTextPrimaryDark,
-    surface = HabitSurfaceDark,
-    onSurface = HabitTextPrimaryDark,
-    surfaceVariant = HabitSurfaceVariantDark,
-    onSurfaceVariant = HabitTextSecondaryDark,
-    outline = Color(0xFF3F3F46),
-    outlineVariant = Color(0xFF27272A)
+    primary = DarkHabitColors.inkPrimary,
+    onPrimary = DarkHabitColors.surface,
+    primaryContainer = DarkHabitColors.surfaceVariant,
+    onPrimaryContainer = DarkHabitColors.inkPrimary,
+    secondary = DarkHabitColors.textSecondary,
+    onSecondary = DarkHabitColors.surface,
+    background = DarkHabitColors.background,
+    onBackground = DarkHabitColors.inkPrimary,
+    surface = DarkHabitColors.surface,
+    onSurface = DarkHabitColors.inkPrimary,
+    surfaceVariant = DarkHabitColors.surfaceVariant,
+    onSurfaceVariant = DarkHabitColors.textSecondary,
+    outline = DarkHabitColors.border,
+    outlineVariant = DarkHabitColors.outlineVariant,
+    error = DarkHabitColors.accentError,
+    errorContainer = DarkHabitColors.accentErrorBg
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = MonoBlack,
-    onPrimary = MonoWhite,
-    primaryContainer = MonoSurfaceVariant,
-    onPrimaryContainer = MonoBlack,
-    secondary = MonoDarkGray,
-    onSecondary = MonoWhite,
-    background = HabitBackgroundLight,
-    onBackground = HabitTextPrimary,
-    surface = HabitSurfaceLight,
-    onSurface = HabitTextPrimary,
-    surfaceVariant = HabitSurfaceVariant,
-    onSurfaceVariant = HabitTextSecondary,
-    outline = HabitOutline,
-    outlineVariant = HabitOutlineVariant
+    primary = LightHabitColors.inkPrimary,
+    onPrimary = LightHabitColors.surface,
+    primaryContainer = LightHabitColors.surfaceVariant,
+    onPrimaryContainer = LightHabitColors.inkPrimary,
+    secondary = LightHabitColors.inkDarkGray,
+    onSecondary = LightHabitColors.surface,
+    background = LightHabitColors.background,
+    onBackground = LightHabitColors.inkPrimary,
+    surface = LightHabitColors.surface,
+    onSurface = LightHabitColors.inkPrimary,
+    surfaceVariant = LightHabitColors.surfaceVariant,
+    onSurfaceVariant = LightHabitColors.textSecondary,
+    outline = LightHabitColors.border,
+    outlineVariant = LightHabitColors.outlineVariant,
+    error = LightHabitColors.accentError,
+    errorContainer = LightHabitColors.accentErrorBg
 )
 
 @Composable
 fun HabitFlowTheme(
-    darkTheme: Boolean = false, // Enforce consistent monochrome Black & White styling across dialogs & inputs
-    dynamicColor: Boolean = false, // Keep false to enforce monochrome consistency
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val palette = if (darkTheme) DarkHabitColors else LightHabitColors
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
@@ -60,18 +65,19 @@ fun HabitFlowTheme(
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalHabitColors provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }
 
 // Backward compatibility alias
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) = HabitFlowTheme(darkTheme, dynamicColor, content)
-

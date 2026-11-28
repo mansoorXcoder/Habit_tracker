@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,30 +27,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AppShortcut
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,26 +61,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.model.AppLogoConfig
+import com.example.data.model.AppThemeMode
 import com.example.data.model.AppearanceMode
 import com.example.data.model.BuiltInBackground
+import com.example.data.model.BuiltInLogo
 import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.UserProfileEntity
 import com.example.data.repository.AppLogEntry
 import com.example.data.repository.AppLogLevel
+import com.example.ui.components.AppLogoCustomizationSection
 import com.example.ui.components.CustomTimePickerDialog
+import com.example.ui.components.HabitFlowLogoBadge
 import com.example.ui.components.HabitOutlinedTextField
 import com.example.ui.components.HomeBackgroundCustomizationSection
-import com.example.ui.components.LogsManagementSettingsCard
 import com.example.ui.components.StreaksHeartsSettingsCard
+import com.example.ui.theme.AccentError
 import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.AccentHeartBg
 import com.example.ui.theme.MonoBlack
@@ -90,22 +96,27 @@ import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun ProfileScreen(
     userName: String,
     userProfile: UserProfileEntity = UserProfileEntity(),
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
+    onUpdateThemeMode: (AppThemeMode) -> Unit = {},
     appearanceMode: AppearanceMode = AppearanceMode.BLACK_AND_WHITE,
     onUpdateAppearanceMode: (AppearanceMode) -> Unit = {},
     homeBackgroundConfig: HomeBackgroundConfig = HomeBackgroundConfig.Default,
     onSelectBuiltInBackground: (BuiltInBackground) -> Unit = {},
     onUploadCustomBackground: (Uri) -> Unit = {},
-    onUpdateBackgroundOpacity: (Float) -> Unit = {},
-    onUpdateBackgroundGradient: (Float) -> Unit = {},
+    onPreviewBackgroundOpacity: (Float) -> Unit = {},
+    onPreviewBackgroundGradient: (Float) -> Unit = {},
+    onCommitBackgroundPreferences: () -> Unit = {},
+    onRemoveHomeBackground: () -> Unit = {},
     onResetHomeBackground: () -> Unit = {},
+    appLogoConfig: AppLogoConfig = AppLogoConfig.Default,
+    onSelectBuiltInLogo: (BuiltInLogo) -> Unit = {},
+    onUploadCustomLogo: (Uri) -> Unit = {},
+    onResetAppLogo: () -> Unit = {},
     hasNotificationPermission: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     onUpdateUserName: (String) -> Unit,
@@ -135,11 +146,10 @@ fun ProfileScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
-    var showEditNameDialog by remember { mutableStateOf(false) }
-    var tempName by remember(userName) { mutableStateOf(userName) }
+    var activeDetailPage by remember { mutableStateOf<SettingsDetailPage?>(null) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
 
-    // Morning settings states
+    // Morning reminder states
     var morningEnabled by remember(userProfile.morningReminderEnabled) {
         mutableStateOf(userProfile.morningReminderEnabled)
     }
@@ -151,13 +161,18 @@ fun ProfileScreen(
     }
     var showMorningTimePicker by remember { mutableStateOf(false) }
 
-    // Local Backup & Recovery states (never pre-populate hashed syncKey into plaintext field)
+    // Backup & recovery states
     var accountEmail by remember(userProfile.userEmail) { mutableStateOf(userProfile.userEmail) }
     var syncKey by remember { mutableStateOf("") }
     var exportedJsonText by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importJsonInput by remember { mutableStateOf("") }
     var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
+    // Back gesture returns from Settings sub-page to main Settings list
+    BackHandler(enabled = activeDetailPage != null) {
+        activeDetailPage = null
+    }
 
     val exportFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -230,12 +245,21 @@ fun ProfileScreen(
         }
     }
 
-    // Zero-permission Android Photo Picker for custom Home background image upload
+    // Zero-permission Android Photo Picker for custom Home background upload
     val pickBackgroundImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             onUploadCustomBackground(uri)
+        }
+    }
+
+    // Zero-permission Android Photo Picker for custom App Logo upload
+    val pickLogoImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onUploadCustomLogo(uri)
         }
     }
 
@@ -245,692 +269,119 @@ fun ProfileScreen(
     ) {
         val isWideScreen = maxWidth >= 680.dp
         val isCompactScreen = maxWidth < 380.dp
+        val contentModifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
+            .padding(horizontal = if (isWideScreen) 28.dp else 20.dp)
 
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = if (isWideScreen) 840.dp else 600.dp)
-                .padding(horizontal = if (isWideScreen) 28.dp else 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Profile & Settings",
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MonoBlack
-                )
-            }
-
-            // Profile Card
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
+        val currentPage = activeDetailPage
+        if (currentPage != null) {
+            // Dedicated Settings Detail Sub-Page
+            LazyColumn(
+                modifier = contentModifier.testTag("settings_detail_page_${currentPage.name.lowercase()}"),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(MonoBlack),
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = { activeDetailPage = null },
+                            modifier = Modifier.testTag("settings_detail_back_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = MonoWhite,
-                                modifier = Modifier.size(32.dp)
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to Settings",
+                                tint = MonoBlack
                             )
                         }
-
-                        Spacer(modifier = Modifier.width(16.dp))
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = if (heartsEnabled) 8.dp else 0.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = userName,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MonoBlack,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Edit Name",
-                                    tint = MonoGrayMedium,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clickable {
-                                            tempName = userName
-                                            showEditNameDialog = true
-                                        }
-                                        .testTag("edit_profile_name_button")
-                                )
-                            }
-                            Text(
-                                text = if (userProfile.userEmail.isNotBlank()) {
-                                    "Synced · ${userProfile.userEmail}"
-                                } else {
-                                    "Daily Habit Builder"
-                                },
-                                fontSize = 12.sp,
-                                color = MonoGrayMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        // Recovery Lives Pill (only visible when Hearts system is enabled)
-                        if (heartsEnabled) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(AccentHeartBg)
-                                    .border(BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)), RoundedCornerShape(14.dp))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    .testTag("profile_lives_badge"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Favorite,
-                                    contentDescription = null,
-                                    tint = AccentHeart,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "$livesCount Lives",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MonoBlack,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = currentPage.title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MonoBlack
+                        )
                     }
                 }
-            }
 
-            // Highlights Card (Responsive 2x2 grid on narrow screens, 4-column row on standard/wide)
-            item {
-                if (isCompactScreen) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
-                            StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
-                            StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
-                        StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
-                        StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
-                        StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // Morning Messages & Daily Notification Settings (§7)
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("morning_settings_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = MonoBlack,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Morning Motivation & Reminder",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoBlack
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Personalized daily morning notification",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = MonoGrayMedium
-                                    )
-                                }
-                            }
-
-                            Switch(
-                                checked = morningEnabled,
-                                onCheckedChange = { checked ->
-                                    morningEnabled = checked
-                                    onUpdateMorningSettings(checked, morningTime, morningMessage)
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MonoWhite,
-                                    checkedTrackColor = MonoBlack,
-                                    uncheckedThumbColor = MonoGrayLight,
-                                    uncheckedTrackColor = MonoBorder
-                                ),
-                                modifier = Modifier.testTag("morning_reminder_switch")
-                            )
-                        }
-
-                        if (!hasNotificationPermission) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MonoSurfaceVariant)
-                                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "System notifications are turned off. In-app morning banner remains active.",
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = MonoGrayMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                TextButton(onClick = onRequestNotificationPermission) {
-                                    Text("Enable", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MonoBlack)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Configurable Morning Reminder Time
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MonoSurfaceVariant)
-                                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
-                                .clickable { showMorningTimePicker = true }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .testTag("morning_time_selector"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AccessTime,
-                                    contentDescription = null,
-                                    tint = MonoBlack,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Morning Notification Time",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MonoBlack
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = morningTime,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MonoBlack
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Change time",
-                                    tint = MonoGrayMedium,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        HabitOutlinedTextField(
-                            value = morningMessage,
-                            onValueChange = { morningMessage = it },
-                            label = "Custom Morning Message",
-                            placeholder = "Small steps every day build lasting habits",
-                            singleLine = true,
-                            testTagName = "morning_message_input"
+                item {
+                    when (currentPage) {
+                        SettingsDetailPage.MANAGE_PROFILE -> ManageProfileDetailContent(
+                            userName = userName,
+                            userProfile = userProfile,
+                            onUpdateUserName = onUpdateUserName
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    onUpdateMorningSettings(morningEnabled, morningTime, morningMessage)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("save_morning_settings_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MonoBlack),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = "Save Reminder",
-                                    color = MonoWhite,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = onSendTestNotification,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("test_morning_notification_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = "Test Alert",
-                                    color = MonoBlack,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Streaks & Hearts Settings Card
-            item {
-                StreaksHeartsSettingsCard(
-                    heartsEnabled = heartsEnabled,
-                    livesCount = livesCount,
-                    onSetHeartsEnabled = onSetHeartsEnabled
-                )
-            }
-
-            // Local Backup & Data Recovery Card (SEC-04: Clear local backup labeling & passkey protection)
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cloud_backup_recovery_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudSync,
-                                contentDescription = null,
-                                tint = MonoBlack,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Local Backup & Data Recovery",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MonoBlack
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Encrypted on-device profile backup & portable recovery snapshots",
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = MonoGrayMedium
-                                )
-                            }
-                        }
-
-                        if (userProfile.lastSyncedAt > 0L) {
-                            val syncFormatted = SimpleDateFormat("MMM d, h:mm a", Locale.US)
-                                .format(Date(userProfile.lastSyncedAt))
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Last synced: $syncFormatted",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MonoBlack
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        HabitOutlinedTextField(
-                            value = accountEmail,
-                            onValueChange = { accountEmail = it },
-                            label = "Account Email",
-                            placeholder = "you@example.com",
-                            singleLine = true,
-                            testTagName = "sync_email_input"
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        HabitOutlinedTextField(
-                            value = syncKey,
-                            onValueChange = { syncKey = it },
-                            label = "Recovery Passkey",
-                            placeholder = "Enter secret passkey",
-                            supportingText = if (userProfile.syncKey.isNotBlank()) {
-                                "Protected (PBKDF2 hash). Enter to verify or update."
-                            } else {
-                                "Optional. Stored securely as a PBKDF2 hash."
-                            },
-                            singleLine = true,
-                            testTagName = "sync_key_input"
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = {
+                        SettingsDetailPage.SECURITY_BACKUP -> SecurityBackupDetailContent(
+                            userProfile = userProfile,
+                            accountEmail = accountEmail,
+                            onAccountEmailChange = { accountEmail = it },
+                            syncKey = syncKey,
+                            onSyncKeyChange = { syncKey = it },
+                            onSyncAccount = {
                                 onSyncAccount(accountEmail, syncKey)
                                 syncKey = ""
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sync_account_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MonoBlack),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Save & Recover Local Backup",
-                                color = MonoWhite,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onExportBackup { json ->
-                                        exportedJsonText = json
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("export_backup_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.SaveAlt, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Export Backup",
-                                    color = MonoBlack,
-                                    fontSize = 11.sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2
-                                )
+                            onExportBackupClick = {
+                                onExportBackup { json -> exportedJsonText = json }
+                            },
+                            onRestoreBackupClick = {
+                                importJsonInput = ""
+                                showImportDialog = true
                             }
-
-                            OutlinedButton(
-                                onClick = {
-                                    importJsonInput = ""
-                                    showImportDialog = true
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("import_backup_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MonoBorder),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.Restore, contentDescription = null, tint = MonoBlack, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Restore Snapshot",
-                                    color = MonoBlack,
-                                    fontSize = 11.sp,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Appearance Settings Card
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("appearance_settings_card"),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Text(
-                            text = "Appearance",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MonoBlack
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Choose your preferred visual background style",
-                            fontSize = 11.sp,
-                            color = MonoGrayMedium
+                        SettingsDetailPage.NOTIFICATIONS -> NotificationsDetailContent(
+                            morningEnabled = morningEnabled,
+                            onMorningEnabledChange = { checked ->
+                                morningEnabled = checked
+                                onUpdateMorningSettings(checked, morningTime, morningMessage)
+                            },
+                            morningTime = morningTime,
+                            morningMessage = morningMessage,
+                            onMorningMessageChange = { morningMessage = it },
+                            hasNotificationPermission = hasNotificationPermission,
+                            onRequestNotificationPermission = onRequestNotificationPermission,
+                            onOpenTimePicker = { showMorningTimePicker = true },
+                            onSaveReminder = {
+                                onUpdateMorningSettings(morningEnabled, morningTime, morningMessage)
+                            },
+                            onSendTestNotification = onSendTestNotification
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        val isBwSelected = appearanceMode == AppearanceMode.BLACK_AND_WHITE
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isBwSelected) MonoSurfaceVariant else MonoWhite)
-                                .border(
-                                    BorderStroke(if (isBwSelected) 1.5.dp else 1.dp, if (isBwSelected) MonoBlack else MonoBorder),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .clickable { onUpdateAppearanceMode(AppearanceMode.BLACK_AND_WHITE) }
-                                .padding(14.dp)
-                                .testTag("appearance_bw_option"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(MonoBlack),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Contrast,
-                                        contentDescription = null,
-                                        tint = MonoWhite,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                        SettingsDetailPage.DATA_AND_LOGS -> DataAndLogsDetailContent(
+                            logsEnabled = logsEnabled,
+                            logLevel = logLevel,
+                            logEntries = logEntries,
+                            onToggleLogsEnabled = onToggleLogsEnabled,
+                            onSelectLogLevel = onSelectLogLevel,
+                            onExportLogsFile = { exportLogsFileLauncher.launch("habitflow_logs.log") },
+                            onCopyLogs = {
+                                val payload = onExportLogsText()
+                                if (payload.isNotBlank()) {
+                                    clipboardManager.setText(AnnotatedString(payload))
+                                    onNotifyBackupMessage("Logs copied to clipboard.", false)
+                                } else {
+                                    onNotifyBackupMessage("No logs available to copy.", true)
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Black & White",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoBlack
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Minimal monochrome theme with black, white, and grayscale colors",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = MonoGrayMedium
-                                    )
-                                }
-                            }
-                            if (isBwSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = MonoBlack,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        val isWallpaperSelected = appearanceMode == AppearanceMode.SYSTEM_WALLPAPER
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isWallpaperSelected) MonoSurfaceVariant else MonoWhite)
-                                .border(
-                                    BorderStroke(if (isWallpaperSelected) 1.5.dp else 1.dp, if (isWallpaperSelected) MonoBlack else MonoBorder),
-                                    RoundedCornerShape(14.dp)
-                                )
-                                .clickable { onUpdateAppearanceMode(AppearanceMode.SYSTEM_WALLPAPER) }
-                                .padding(14.dp)
-                                .testTag("appearance_wallpaper_option"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(MonoSurfaceVariant)
-                                        .border(BorderStroke(1.dp, MonoBorder), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Wallpaper,
-                                        contentDescription = null,
-                                        tint = MonoBlack,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "System Wallpaper",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MonoBlack
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Use your device's system wallpaper as the app background",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = MonoGrayMedium
-                                    )
-                                }
-                            }
-                            if (isWallpaperSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Selected",
-                                    tint = MonoBlack,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        // Background Customization (Built-in images, custom upload, opacity, gradient, reset)
-                        HomeBackgroundCustomizationSection(
+                            },
+                            onClearLogs = onClearLogs,
+                            onExportBackupClick = {
+                                onExportBackup { json -> exportedJsonText = json }
+                            },
+                            onImportBackupClick = {
+                                importJsonInput = ""
+                                showImportDialog = true
+                            },
+                            onResetAllDataClick = { showResetConfirmDialog = true }
+                        )
+                        SettingsDetailPage.APPEARANCE -> AppearanceDetailContent(
+                            themeMode = themeMode,
+                            onUpdateThemeMode = onUpdateThemeMode,
+                            appearanceMode = appearanceMode,
+                            onUpdateAppearanceMode = onUpdateAppearanceMode
+                        )
+                        SettingsDetailPage.BACKGROUND_CUSTOMIZATION -> HomeBackgroundCustomizationSection(
                             config = homeBackgroundConfig,
                             userName = userName,
                             onSelectBuiltIn = onSelectBuiltInBackground,
@@ -939,148 +390,273 @@ fun ProfileScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            onOpacityChange = onUpdateBackgroundOpacity,
-                            onGradientIntensityChange = onUpdateBackgroundGradient,
+                            onOpacityChange = onPreviewBackgroundOpacity,
+                            onGradientIntensityChange = onPreviewBackgroundGradient,
+                            onSliderFinished = onCommitBackgroundPreferences,
+                            onRemoveBackground = onRemoveHomeBackground,
                             onResetDefault = onResetHomeBackground
+                        )
+                        SettingsDetailPage.APP_LOGO -> AppLogoCustomizationSection(
+                            config = appLogoConfig,
+                            onSelectBuiltIn = onSelectBuiltInLogo,
+                            onUploadCustomLogoClick = {
+                                pickLogoImageLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onResetDefault = onResetAppLogo
+                        )
+                        SettingsDetailPage.STREAKS_AND_HEARTS -> StreaksHeartsSettingsCard(
+                            heartsEnabled = heartsEnabled,
+                            livesCount = livesCount,
+                            onSetHeartsEnabled = onSetHeartsEnabled
+                        )
+                        SettingsDetailPage.ABOUT -> AboutHabitFlowDetailContent(
+                            appLogoConfig = appLogoConfig,
+                            heartsEnabled = heartsEnabled
                         )
                     }
                 }
+
+                item { Spacer(modifier = Modifier.height(40.dp)) }
             }
+        } else {
+            // Main Grouped Settings Screen
+            LazyColumn(
+                modifier = contentModifier.testTag("settings_main_list"),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Settings",
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MonoBlack
+                    )
+                }
 
-            // Logs Management Settings Card
-            item {
-                LogsManagementSettingsCard(
-                    logsEnabled = logsEnabled,
-                    logLevel = logLevel,
-                    logEntries = logEntries,
-                    onToggleLogsEnabled = onToggleLogsEnabled,
-                    onSelectLogLevel = onSelectLogLevel,
-                    onExportLogsFile = {
-                        exportLogsFileLauncher.launch("habitflow_logs.log")
-                    },
-                    onCopyLogs = {
-                        val payload = onExportLogsText()
-                        if (payload.isNotBlank()) {
-                            clipboardManager.setText(AnnotatedString(payload))
-                            onNotifyBackupMessage("Logs copied to clipboard.", false)
-                        } else {
-                            onNotifyBackupMessage("No logs available to copy.", true)
-                        }
-                    },
-                    onClearLogs = onClearLogs
-                )
-            }
-
-            // Reset Card
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Text(
-                            text = "Data Management",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MonoBlack
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
+                // Compact Profile & HabitFlow Identity Summary Card
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { activeDetailPage = SettingsDetailPage.MANAGE_PROFILE },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                        border = BorderStroke(1.dp, MonoBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MonoSurfaceVariant)
-                                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(14.dp))
-                                .clickable { showResetConfirmDialog = true }
-                                .padding(16.dp)
-                                .testTag("reset_all_data_button"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Box(
+                            HabitFlowLogoBadge(
+                                config = appLogoConfig,
+                                size = 54.dp,
+                                cornerRadius = 16.dp,
+                                containerColor = MonoSurfaceVariant,
+                                emblemTint = MonoBlack
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = if (heartsEnabled) 8.dp else 0.dp)
+                            ) {
+                                Text(
+                                    text = userName,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (userProfile.userEmail.isNotBlank()) {
+                                        userProfile.userEmail
+                                    } else {
+                                        "Daily Habit Builder"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MonoGrayMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (heartsEnabled) {
+                                Row(
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFFEE2E2)),
-                                    contentAlignment = Alignment.Center
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(AccentHeartBg)
+                                        .border(
+                                            BorderStroke(1.dp, AccentHeart.copy(alpha = 0.35f)),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("profile_lives_badge"),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.DeleteForever,
+                                        imageVector = Icons.Default.Favorite,
                                         contentDescription = null,
-                                        tint = Color(0xFFDC2626),
-                                        modifier = Modifier.size(20.dp)
+                                        tint = AccentHeart,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Reset All Data",
-                                        fontSize = 14.sp,
+                                        text = "$livesCount",
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFDC2626)
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Clear all habits, streaks, and history to a clean slate",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = MonoGrayMedium
+                                        color = MonoBlack
                                     )
                                 }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Manage Profile",
+                                    tint = MonoGrayLight,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
                 }
-            }
 
-            // About Card
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MonoWhite),
-                    border = BorderStroke(1.dp, MonoBorder),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MonoBlack,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "HabitFlow",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack
-                            )
+                // Compact Stats Row
+                item {
+                    if (isCompactScreen) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                                StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
+                                StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
+                            }
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (heartsEnabled) {
-                                "Small Habits · Big Changes\n70% daily threshold builds your streak · 7 consecutive days awards +1 recovery life."
-                            } else {
-                                "Small Habits · Big Changes\n70% daily threshold builds your streak · Optional Hearts recovery lives available in Settings."
-                            },
-                            fontSize = 12.sp,
-                            color = MonoGrayMedium,
-                            lineHeight = 18.sp
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                            StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
+                            StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
+                            StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                // SECTION 1: ACCOUNT
+                item {
+                    SettingsSectionGroup(title = "ACCOUNT") {
+                        SettingsGroupRow(
+                            icon = Icons.Default.Person,
+                            title = "Manage Profile",
+                            currentValue = userName,
+                            onClick = { activeDetailPage = SettingsDetailPage.MANAGE_PROFILE },
+                            testTagName = "settings_row_manage_profile"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.Lock,
+                            title = "Password & Security",
+                            currentValue = if (userProfile.syncKey.isNotBlank()) "Passkey Set" else "Local Backup",
+                            onClick = { activeDetailPage = SettingsDetailPage.SECURITY_BACKUP },
+                            testTagName = "settings_row_security"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.Notifications,
+                            title = "Notifications",
+                            currentValue = if (morningEnabled) morningTime else "Off",
+                            onClick = { activeDetailPage = SettingsDetailPage.NOTIFICATIONS },
+                            testTagName = "settings_row_notifications"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.Storage,
+                            title = "Data & Logs",
+                            currentValue = "${logEntries.size} logs",
+                            onClick = { activeDetailPage = SettingsDetailPage.DATA_AND_LOGS },
+                            testTagName = "settings_row_data_logs"
                         )
                     }
                 }
-            }
 
-            item {
-                Spacer(modifier = Modifier.height(40.dp))
+                // SECTION 2: PREFERENCES
+                item {
+                    val bgSummary = when {
+                        homeBackgroundConfig.isCustomImage -> "Custom"
+                        homeBackgroundConfig.selectedPreset == BuiltInBackground.NONE -> "None"
+                        else -> homeBackgroundConfig.selectedPreset.label
+                    }
+                    val logoSummary = if (appLogoConfig.isCustomLogo) "Custom" else appLogoConfig.selectedPreset.label
+
+                    SettingsSectionGroup(title = "PREFERENCES") {
+                        SettingsGroupRow(
+                            icon = Icons.Default.Palette,
+                            title = "Appearance",
+                            currentValue = themeMode.label,
+                            onClick = { activeDetailPage = SettingsDetailPage.APPEARANCE },
+                            testTagName = "settings_row_appearance"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.Image,
+                            title = "Background Customization",
+                            currentValue = bgSummary,
+                            onClick = { activeDetailPage = SettingsDetailPage.BACKGROUND_CUSTOMIZATION },
+                            testTagName = "settings_row_background"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.AppShortcut,
+                            title = "App Logo",
+                            currentValue = logoSummary,
+                            onClick = { activeDetailPage = SettingsDetailPage.APP_LOGO },
+                            testTagName = "settings_row_app_logo"
+                        )
+                        SettingsGroupDivider()
+                        SettingsGroupRow(
+                            icon = Icons.Default.Favorite,
+                            title = "Streaks & Hearts",
+                            currentValue = if (heartsEnabled) "$livesCount Lives" else "Streaks Only",
+                            onClick = { activeDetailPage = SettingsDetailPage.STREAKS_AND_HEARTS },
+                            testTagName = "settings_row_streaks_hearts"
+                        )
+                    }
+                }
+
+                // SECTION 3: SUPPORT
+                item {
+                    SettingsSectionGroup(title = "SUPPORT") {
+                        SettingsGroupRow(
+                            icon = Icons.Default.Info,
+                            title = "About HabitFlow",
+                            currentValue = "v${BuildConfig.VERSION_NAME}",
+                            onClick = { activeDetailPage = SettingsDetailPage.ABOUT },
+                            testTagName = "settings_row_about"
+                        )
+                    }
+                }
+
+                item { Spacer(modifier = Modifier.height(40.dp)) }
             }
         }
     }
@@ -1125,9 +701,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                exportFileLauncher.launch("habitflow_backup.json")
-                            },
+                            onClick = { exportFileLauncher.launch("habitflow_backup.json") },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("download_backup_file_button"),
@@ -1188,9 +762,7 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = {
-                            importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                        },
+                        onClick = { importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("import_backup_file_button"),
@@ -1289,49 +861,12 @@ fun ProfileScreen(
         )
     }
 
-    // Edit Name Dialog
-    if (showEditNameDialog) {
-        AlertDialog(
-            onDismissRequest = { showEditNameDialog = false },
-            containerColor = MonoWhite,
-            title = { Text("Edit Display Name", fontWeight = FontWeight.Bold, color = MonoBlack) },
-            text = {
-                HabitOutlinedTextField(
-                    value = tempName,
-                    onValueChange = { tempName = it },
-                    label = "Display Name",
-                    placeholder = "Enter your name",
-                    singleLine = true,
-                    testTagName = "edit_display_name_input"
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (tempName.isNotBlank()) {
-                            onUpdateUserName(tempName.trim())
-                        }
-                        showEditNameDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MonoBlack)
-                ) {
-                    Text("Save", color = MonoWhite)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditNameDialog = false }) {
-                    Text("Cancel", color = MonoBlack)
-                }
-            }
-        )
-    }
-
     // Reset All Data Confirmation Dialog
     if (showResetConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showResetConfirmDialog = false },
             containerColor = MonoWhite,
-            title = { Text("Reset All Data?", fontWeight = FontWeight.Bold, color = Color(0xFFDC2626)) },
+            title = { Text("Reset All Data?", fontWeight = FontWeight.Bold, color = AccentError) },
             text = {
                 Text(
                     "This action will permanently delete all created habits, completion history, streaks, and custom categories. The app will return to a clean blank slate with 10 recovery lives and default categories.\n\nThis cannot be undone.",
@@ -1346,7 +881,7 @@ fun ProfileScreen(
                         onResetAllData()
                         showResetConfirmDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentError)
                 ) {
                     Text("Reset Everything", color = Color.White)
                 }
@@ -1358,6 +893,114 @@ fun ProfileScreen(
             }
         )
     }
+}
+
+@Composable
+private fun SettingsSectionGroup(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            color = MonoGrayMedium,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MonoWhite),
+            border = BorderStroke(1.dp, MonoBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupRow(
+    icon: ImageVector,
+    title: String,
+    currentValue: String? = null,
+    onClick: () -> Unit,
+    testTagName: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTagName),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MonoSurfaceVariant)
+                    .border(BorderStroke(1.dp, MonoBorder), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MonoBlack,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MonoBlack,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!currentValue.isNullOrBlank()) {
+                Text(
+                    text = currentValue,
+                    fontSize = 12.sp,
+                    color = MonoGrayMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open $title",
+                tint = MonoGrayLight,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 62.dp, end = 16.dp),
+        thickness = 1.dp,
+        color = MonoBorder
+    )
 }
 
 @Composable

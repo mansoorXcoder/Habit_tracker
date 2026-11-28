@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,8 +71,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.data.model.CategoryEntity
 import com.example.data.model.HabitEntity
+import com.example.data.model.HabitLifecycle
+import com.example.data.model.HabitLogType
+import com.example.ui.components.CategoryTagPill
 import com.example.ui.components.HabitIconBadge
+import com.example.ui.components.HabitIcons
 import com.example.ui.components.HabitOutlinedTextField
+import com.example.ui.components.LogTypeTagPill
+import com.example.ui.theme.IsDarkTheme
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
 import com.example.ui.theme.MonoGrayLight
@@ -88,12 +95,14 @@ fun HabitsListScreen(
     isHabitLimitUnlocked: Boolean = true,
     maxHabitsAllowed: Int = 10,
     isLoading: Boolean = false,
+    archivedAndDeletedHabits: List<HabitEntity> = emptyList(),
     onHabitClick: (Long) -> Unit,
     onAddHabitClick: () -> Unit,
     onEditHabitClick: (HabitEntity) -> Unit,
     onDeleteHabitClick: (Long) -> Unit,
     onAddCategoryClick: (String) -> Unit,
     onReorderHabits: (List<Long>) -> Unit = {},
+    onRestoreHabitClick: (Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedCategoryFilter by remember { mutableStateOf("All") }
@@ -332,22 +341,53 @@ fun HabitsListScreen(
                     ) {
                         items(categoryNames) { cat ->
                             val isSelected = cat == selectedCategoryFilter
-                            Box(
+                            val isAll = cat == "All"
+                            val catStyle = if (!isAll) HabitIcons.getCategoryColorStyle(cat, IsDarkTheme) else null
+                            val chipBg = when {
+                                isAll && isSelected -> MonoBlack
+                                isAll -> MonoWhite
+                                isSelected -> catStyle!!.accent
+                                else -> catStyle!!.containerBg.copy(alpha = 0.7f)
+                            }
+                            val chipBorder = when {
+                                isAll && isSelected -> MonoBlack
+                                isAll -> MonoBorder
+                                isSelected -> catStyle!!.accent
+                                else -> catStyle!!.border
+                            }
+                            val chipTextColor = when {
+                                isAll && isSelected -> MonoWhite
+                                isAll -> MonoBlack
+                                isSelected -> catStyle!!.onAccent
+                                else -> MonoBlack
+                            }
+                            Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (isSelected) MonoBlack else MonoWhite)
+                                    .background(chipBg)
                                     .border(
-                                        BorderStroke(1.dp, if (isSelected) MonoBlack else MonoBorder),
+                                        BorderStroke(1.dp, chipBorder),
                                         RoundedCornerShape(16.dp)
                                     )
                                     .clickable { selectedCategoryFilter = cat }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                                    .testTag("category_filter_${cat.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (!isAll && catStyle != null) {
+                                    Icon(
+                                        imageVector = HabitIcons.getCategoryIcon(cat),
+                                        contentDescription = null,
+                                        tint = if (isSelected) catStyle.onAccent else catStyle.accent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                }
                                 Text(
                                     text = cat,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MonoWhite else MonoBlack
+                                    color = chipTextColor
                                 )
                             }
                         }
@@ -446,6 +486,7 @@ fun HabitsListScreen(
 
                         HabitIconBadge(
                             iconName = habit.iconName,
+                            category = habit.category,
                             size = 46.dp,
                             iconSize = 22.dp
                         )
@@ -456,7 +497,7 @@ fun HabitsListScreen(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            // Top row: Habit Title + Category Pill
+                            // Top row: Habit Title + Colorful Category Pill
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.Center
@@ -467,20 +508,7 @@ fun HabitsListScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MonoBlack
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MonoSurfaceVariant)
-                                        .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = habit.category,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MonoBlack
-                                    )
-                                }
+                                CategoryTagPill(category = habit.category)
                             }
 
                             // Description / Subtitle
@@ -495,11 +523,22 @@ fun HabitsListScreen(
                                 )
                             }
 
-                            // Non-overlapping FlowRow for Goal Duration, Frequency, and Reminder Time
+                            // Non-overlapping FlowRow for Log Type, Goal Duration, Frequency, and Reminder Time
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                val resolvedLogType = habit.resolvedLogType()
+                                if (resolvedLogType != HabitLogType.CHECK) {
+                                    LogTypeTagPill(
+                                        logType = resolvedLogType,
+                                        textOverride = if (resolvedLogType.isQuantitative) {
+                                            resolvedLogType.formatTargetGoal(habit.resolvedTargetValue())
+                                        } else {
+                                            resolvedLogType.label
+                                        }
+                                    )
+                                }
                                 if (habit.goalDuration.isNotBlank()) {
                                     Row(
                                         modifier = Modifier
@@ -541,7 +580,7 @@ fun HabitsListScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = habit.frequency,
+                                        text = HabitLifecycle.formatFrequencyLabel(habit.frequency),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = MonoBlack
@@ -606,6 +645,79 @@ fun HabitsListScreen(
                 }
             }
 
+            // Archived & Deleted Habits Recovery Section (preserves historical analytics & supports restore)
+            if (archivedAndDeletedHabits.isNotEmpty()) {
+                item(key = "archived_habits_header") {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Archived & Deleted (${archivedAndDeletedHabits.size})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MonoGrayMedium
+                    )
+                }
+
+                items(archivedAndDeletedHabits, key = { "inactive_${it.id}" }) { inactiveHabit ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("inactive_habit_card_${inactiveHabit.id}"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MonoSurfaceVariant),
+                        border = BorderStroke(1.dp, MonoBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = inactiveHabit.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MonoBlack,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val statusTag = if (inactiveHabit.isDeleted) {
+                                    "Deleted · History preserved"
+                                } else {
+                                    "Archived · History preserved"
+                                }
+                                Text(
+                                    text = statusTag,
+                                    fontSize = 11.sp,
+                                    color = MonoGrayMedium
+                                )
+                            }
+
+                            TextButton(
+                                onClick = { onRestoreHabitClick(inactiveHabit.id) },
+                                modifier = Modifier.testTag("restore_habit_${inactiveHabit.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Restore,
+                                    contentDescription = "Restore ${inactiveHabit.title}",
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Restore",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "habits_bottom_spacer") {
                 Spacer(modifier = Modifier.height(40.dp))
             }
@@ -663,7 +775,7 @@ fun HabitsListScreen(
             onDismissRequest = { habitToDelete = null },
             containerColor = MonoWhite,
             title = { Text("Delete '${habit.title}'?", fontWeight = FontWeight.Bold, color = MonoBlack) },
-            text = { Text("Are you sure you want to delete this habit? Its past history will be removed.", color = MonoBlack) },
+            text = { Text("Delete this habit from your active list? Past completion history and progress stats will be preserved, and you can restore it anytime.", color = MonoBlack) },
             confirmButton = {
                 Button(
                     onClick = {

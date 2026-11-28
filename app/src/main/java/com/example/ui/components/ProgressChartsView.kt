@@ -56,6 +56,7 @@ import com.example.ui.theme.MonoGrayLight
 import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
+import kotlin.math.roundToInt
 
 @Composable
 fun CompletionTrendLineChart(
@@ -127,6 +128,11 @@ fun CompletionTrendLineChart(
                     Text(text = "0%", fontSize = 9.sp, color = MonoGrayMedium)
                 }
 
+                val chartBorderColor = MonoBorder
+                val chartGrayLightColor = MonoGrayLight
+                val chartInkColor = MonoBlack
+                val chartSurfaceColor = MonoWhite
+
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     Canvas(
                         modifier = Modifier
@@ -141,13 +147,13 @@ fun CompletionTrendLineChart(
 
                         // Horizontal baseline (0%) and top line (100%)
                         drawLine(
-                            color = MonoBorder,
+                            color = chartBorderColor,
                             start = Offset(0f, topPad),
                             end = Offset(w, topPad),
                             strokeWidth = 1.dp.toPx()
                         )
                         drawLine(
-                            color = MonoBorder,
+                            color = chartBorderColor,
                             start = Offset(0f, topPad + usableH),
                             end = Offset(w, topPad + usableH),
                             strokeWidth = 1.dp.toPx()
@@ -156,7 +162,7 @@ fun CompletionTrendLineChart(
                         // 70% Streak Threshold Reference Line
                         val y70 = topPad + usableH * (1f - 0.70f)
                         drawLine(
-                            color = MonoGrayLight,
+                            color = chartGrayLightColor,
                             start = Offset(0f, y70),
                             end = Offset(w, y70),
                             strokeWidth = 1.2.dp.toPx(),
@@ -184,7 +190,7 @@ fun CompletionTrendLineChart(
                                 }
                                 drawPath(
                                     path = fillPath,
-                                    color = MonoBlack.copy(alpha = 0.08f)
+                                    color = chartInkColor.copy(alpha = 0.08f)
                                 )
 
                                 // Main trend line
@@ -196,7 +202,7 @@ fun CompletionTrendLineChart(
                                 }
                                 drawPath(
                                     path = linePath,
-                                    color = MonoBlack,
+                                    color = chartInkColor,
                                     style = Stroke(
                                         width = 2.5.dp.toPx(),
                                         cap = StrokeCap.Round,
@@ -209,12 +215,12 @@ fun CompletionTrendLineChart(
                             points.forEachIndexed { idx, offset ->
                                 val pt = trendPoints[idx]
                                 drawCircle(
-                                    color = MonoWhite,
+                                    color = chartSurfaceColor,
                                     radius = 4.5.dp.toPx(),
                                     center = offset
                                 )
                                 drawCircle(
-                                    color = if (pt.metStreakThreshold) MonoBlack else MonoGrayLight,
+                                    color = if (pt.metStreakThreshold) chartInkColor else chartGrayLightColor,
                                     radius = 3.2.dp.toPx(),
                                     center = offset
                                 )
@@ -249,17 +255,19 @@ fun CompletedVsMissedPieChart(
     completedCount: Int,
     missedCount: Int,
     periodLabel: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pendingCount: Int = 0
 ) {
-    val total = (completedCount + missedCount).coerceAtLeast(0)
-    val completedFraction = if (total > 0) (completedCount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+    val totalScheduled = (completedCount + missedCount + pendingCount).coerceAtLeast(0)
+    val completedFraction = if (totalScheduled > 0) (completedCount.toFloat() / totalScheduled.toFloat()).coerceIn(0f, 1f) else 0f
     val animatedCompletedFraction by animateFloatAsState(
         targetValue = completedFraction,
         animationSpec = tween(durationMillis = 800),
         label = "pie_completed_fraction"
     )
-    val completedPercent = if (total > 0) ((completedCount.toFloat() / total.toFloat()) * 100f).toInt() else 0
-    val missedPercent = if (total > 0) (100 - completedPercent).coerceAtLeast(0) else 0
+    val completedPercent = if (totalScheduled > 0) ((completedCount.toFloat() / totalScheduled.toFloat()) * 100f).roundToInt().coerceIn(0, 100) else 0
+    val missedPercent = if (totalScheduled > 0) ((missedCount.toFloat() / totalScheduled.toFloat()) * 100f).roundToInt().coerceIn(0, 100 - completedPercent) else 0
+    val pendingPercent = if (totalScheduled > 0 && pendingCount > 0) (100 - completedPercent - missedPercent).coerceAtLeast(0) else 0
 
     Card(
         modifier = modifier
@@ -309,6 +317,9 @@ fun CompletedVsMissedPieChart(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
+                val pieTrackColor = MonoBorder
+                val pieProgressColor = MonoBlack
+
                 // Donut / Pie Canvas
                 Box(
                     modifier = Modifier.size(116.dp),
@@ -321,7 +332,7 @@ fun CompletedVsMissedPieChart(
 
                         // Missed segment background ring
                         drawArc(
-                            color = MonoBorder,
+                            color = pieTrackColor,
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -333,7 +344,7 @@ fun CompletedVsMissedPieChart(
                         // Completed segment
                         if (animatedCompletedFraction > 0f) {
                             drawArc(
-                                color = MonoBlack,
+                                color = pieProgressColor,
                                 startAngle = -90f,
                                 sweepAngle = 360f * animatedCompletedFraction,
                                 useCenter = false,
@@ -345,17 +356,31 @@ fun CompletedVsMissedPieChart(
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "$completedPercent%",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MonoBlack
-                        )
-                        Text(
-                            text = "Done",
-                            fontSize = 10.sp,
-                            color = MonoGrayMedium
-                        )
+                        if (totalScheduled > 0) {
+                            Text(
+                                text = "$completedPercent%",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MonoBlack
+                            )
+                            Text(
+                                text = "Done",
+                                fontSize = 10.sp,
+                                color = MonoGrayMedium
+                            )
+                        } else {
+                            Text(
+                                text = "No",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MonoGrayMedium
+                            )
+                            Text(
+                                text = "Activity",
+                                fontSize = 10.sp,
+                                color = MonoGrayMedium
+                            )
+                        }
                     }
                 }
 
@@ -403,6 +428,31 @@ fun CompletedVsMissedPieChart(
                                 fontSize = 11.sp,
                                 color = MonoGrayMedium
                             )
+                        }
+                    }
+
+                    if (pendingCount > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .background(MonoSurfaceVariant, RoundedCornerShape(3.dp))
+                                    .border(BorderStroke(1.dp, MonoGrayLight), RoundedCornerShape(3.dp))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Pending today ($pendingPercent%)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MonoBlack
+                                )
+                                Text(
+                                    text = "$pendingCount still in progress",
+                                    fontSize = 11.sp,
+                                    color = MonoGrayMedium
+                                )
+                            }
                         }
                     }
                 }
@@ -492,6 +542,7 @@ fun CompletionRateAnalyticsCard(
                     percentage = stats.completionPercent,
                     size = 96.dp,
                     strokeWidth = 10.dp,
+                    hasActivity = stats.hasActivity,
                     modifier = Modifier.testTag("overall_completion_gauge")
                 )
 
@@ -511,6 +562,14 @@ fun CompletionRateAnalyticsCard(
                         dotColor = MonoGrayLight,
                         testTag = "stat_missed_habits"
                     )
+                    if (stats.pendingCount > 0) {
+                        CompletionMetricRow(
+                            label = "Pending today",
+                            value = "${stats.pendingCount}",
+                            dotColor = MonoWhite,
+                            testTag = "stat_pending_habits"
+                        )
+                    }
                     CompletionMetricRow(
                         label = "Total scheduled habits",
                         value = "${stats.totalScheduledCount}",

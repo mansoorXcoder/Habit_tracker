@@ -12,7 +12,9 @@ object SampleDataPreloader {
         CategoryEntity(name = "Learning", isDefault = true),
         CategoryEntity(name = "Lifestyle", isDefault = true),
         CategoryEntity(name = "Fitness", isDefault = true),
-        CategoryEntity(name = "Mindfulness", isDefault = true)
+        CategoryEntity(name = "Mindfulness", isDefault = true),
+        CategoryEntity(name = "Entertainment", isDefault = true),
+        CategoryEntity(name = "Spiritual", isDefault = true)
     )
 
     // Limited to UserProfileEntity.NEW_USER_MAX_HABITS (3) starter habits for new users, with zero fake logs.

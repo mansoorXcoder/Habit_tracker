@@ -45,32 +45,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.HeatmapCell
 import com.example.data.model.MonthHeatmapDay
+import com.example.ui.theme.HabitOutlineVariant
 import com.example.ui.theme.Heatmap0
 import com.example.ui.theme.Heatmap1
 import com.example.ui.theme.Heatmap2
 import com.example.ui.theme.Heatmap3
 import com.example.ui.theme.Heatmap4
+import com.example.ui.theme.MonoBackgroundLight
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
 import com.example.ui.theme.MonoGrayLight
 import com.example.ui.theme.MonoGrayMedium
 import com.example.ui.theme.MonoSurfaceVariant
 import com.example.ui.theme.MonoWhite
-
-private val OverflowDayBg = Color(0xFFFAFAFA)
-private val OverflowDayText = Color(0xFFA1A1AA)
-private val OverflowDayBorder = Color(0xFFF4F4F5)
-
-private val CurrentMonthBorder = Color(0xFFE4E4E7)
-private val PastLightFillText = Color(0xFF09090B)
-private val PastDarkFillText = Color(0xFFFFFFFF)
-
-private val TodayOutlineBlack = Color(0xFF000000)
-private val TodayLightFill = Color(0xFFF4F4F5)
-private val FutureDayBg = Color(0xFFFFFFFF)
-private val FutureDayText = Color(0xFF71717A)
+import com.example.ui.theme.StaticLightHeatmap0
+import com.example.ui.theme.StaticLightHeatmap1
+import com.example.ui.theme.StaticLightHeatmap2
+import com.example.ui.theme.StaticLightHeatmap3
+import com.example.ui.theme.StaticLightHeatmap4
 
 fun getHeatmapLevelColor(level: Int): Color = when (level) {
+    1 -> StaticLightHeatmap1
+    2 -> StaticLightHeatmap2
+    3 -> StaticLightHeatmap3
+    4 -> StaticLightHeatmap4
+    else -> StaticLightHeatmap0
+}
+
+@Composable
+private fun getThemedHeatmapLevelColor(level: Int): Color = when (level) {
     1 -> Heatmap1
     2 -> Heatmap2
     3 -> Heatmap3
@@ -245,7 +248,7 @@ fun HeatmapView(
                             modifier = Modifier
                                 .size(9.dp)
                                 .background(color, RoundedCornerShape(2.dp))
-                                .border(BorderStroke(0.5.dp, CurrentMonthBorder), RoundedCornerShape(2.dp))
+                                .border(BorderStroke(0.5.dp, HabitOutlineVariant), RoundedCornerShape(2.dp))
                         )
                     }
                     Text(text = "100%", fontSize = 9.sp, color = MonoGrayMedium)
@@ -300,15 +303,22 @@ private fun CurrentMonthHeatmapGrid(
                     if (cell == null) {
                         Spacer(modifier = Modifier.weight(1f).height(34.dp))
                     } else {
-                        // A. Overflow / Adjacent Month Days
-                        // B. Current Month – Past / Completed Days (0% = #F4F4F5, 50% = #A1A1AA, 100% = #18181B)
-                        // C. Running / Today's Date (clean white or light fill, 2dp black border, extra bold, dot indicator)
-                        // D. Future Days (pure white #FFFFFF, text #71717A, border #E4E4E7)
+                        val overflowDayBg = MonoBackgroundLight
+                        val overflowDayText = MonoGrayLight
+                        val overflowDayBorder = MonoSurfaceVariant
+                        val currentMonthBorder = HabitOutlineVariant
+                        val lightFillText = MonoBlack
+                        val darkFillText = MonoWhite
+                        val todayOutline = MonoBlack
+                        val todayLightFill = MonoSurfaceVariant
+                        val futureDayBg = MonoWhite
+                        val futureDayText = MonoGrayLight
+
                         val targetBg = when {
-                            !cell.isCurrentMonth -> OverflowDayBg
-                            cell.isToday -> if (cell.completedCount > 0) TodayLightFill else MonoWhite
-                            cell.isFuture -> FutureDayBg
-                            else -> getHeatmapLevelColor(cell.level)
+                            !cell.isCurrentMonth -> overflowDayBg
+                            cell.isToday -> if (cell.completedCount > 0) todayLightFill else MonoWhite
+                            cell.isFuture -> futureDayBg
+                            else -> getThemedHeatmapLevelColor(cell.level)
                         }
                         val animatedBg by animateColorAsState(
                             targetValue = targetBg,
@@ -316,16 +326,16 @@ private fun CurrentMonthHeatmapGrid(
                             label = "month_cell_bg"
                         )
                         val textColor = when {
-                            !cell.isCurrentMonth -> OverflowDayText
-                            cell.isToday -> PastLightFillText
-                            cell.isFuture -> FutureDayText
-                            cell.level >= 3 -> PastDarkFillText
-                            else -> PastLightFillText
+                            !cell.isCurrentMonth -> overflowDayText
+                            cell.isToday -> lightFillText
+                            cell.isFuture -> futureDayText
+                            cell.level >= 3 -> darkFillText
+                            else -> lightFillText
                         }
                         val borderColor = when {
-                            !cell.isCurrentMonth -> OverflowDayBorder
-                            cell.isToday -> TodayOutlineBlack
-                            else -> CurrentMonthBorder
+                            !cell.isCurrentMonth -> overflowDayBorder
+                            cell.isToday -> todayOutline
+                            else -> currentMonthBorder
                         }
                         val borderWidth = if (cell.isToday && cell.isCurrentMonth) 2.dp else 1.dp
                         val cellFontWeight = when {
@@ -362,7 +372,7 @@ private fun CurrentMonthHeatmapGrid(
                                     Box(
                                         modifier = Modifier
                                             .size(4.dp)
-                                            .background(PastLightFillText, CircleShape)
+                                            .background(lightFillText, CircleShape)
                                             .testTag("today_dot_indicator")
                                     )
                                 } else if (cell.isCurrentMonth && !cell.isFuture && cell.completedCount > 0) {
@@ -426,7 +436,7 @@ private fun GitHubContributionMatrix(
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             for (col in 0 until colCount) {
                                 val cell = heatmapGrid.getOrNull(row)?.getOrNull(col)
-                                val targetColor = getHeatmapLevelColor(cell?.level ?: 0)
+                                val targetColor = getThemedHeatmapLevelColor(cell?.level ?: 0)
                                 val animatedColor by animateColorAsState(
                                     targetValue = targetColor,
                                     animationSpec = tween(durationMillis = 250),

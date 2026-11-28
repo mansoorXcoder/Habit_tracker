@@ -35,20 +35,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CompletionRateFilter
+import com.example.data.model.HabitLogType
 import com.example.data.model.ProgressStats
 import com.example.ui.components.CompletedVsMissedPieChart
 import com.example.ui.components.CompletionRateAnalyticsCard
 import com.example.ui.components.CompletionTrendLineChart
+import com.example.ui.components.HabitIcons
 import com.example.ui.components.HeatmapView
 import com.example.ui.components.WeeklyBarChartView
 import com.example.ui.theme.AccentHeart
 import com.example.ui.theme.AccentHeartBg
+import com.example.ui.theme.IsDarkTheme
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
 import com.example.ui.theme.MonoGrayLight
@@ -155,7 +159,7 @@ fun ProgressScreen(
                                     Icon(
                                         imageVector = Icons.Default.LocalFireDepartment,
                                         contentDescription = null,
-                                        tint = MonoBlack,
+                                        tint = Color(0xFFF97316),
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -189,7 +193,7 @@ fun ProgressScreen(
                                     Icon(
                                         imageVector = Icons.Default.Star,
                                         contentDescription = null,
-                                        tint = MonoBlack,
+                                        tint = Color(0xFFF59E0B),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -321,6 +325,111 @@ fun ProgressScreen(
                 )
             }
 
+            // Activity Breakdown by Log Type (Minutes, Points, Chapters, Done / Missed, Ideas, Problems, Check-off)
+            if (progressStats.logTypeSummaries.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("log_type_summary_card"),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MonoWhite),
+                        border = BorderStroke(1.dp, MonoBorder),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Activity by Log Type",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack
+                                )
+                                Text(
+                                    text = "Totals recorded across your tracked habit log types",
+                                    fontSize = 11.sp,
+                                    color = MonoGrayMedium
+                                )
+                            }
+
+                            progressStats.logTypeSummaries.forEach { summary ->
+                                val style = HabitIcons.getLogTypeColorStyle(summary.logType, IsDarkTheme)
+                                val metricText = when {
+                                    summary.logType.isQuantitative -> summary.logType.formatValue(summary.totalLoggedValue)
+                                    summary.logType == HabitLogType.DONE_MISSED ->
+                                        "${summary.completedEntries} done · ${summary.missedEntries} missed"
+                                    else -> "${summary.completedEntries} check-ins"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(style.containerBg.copy(alpha = 0.48f))
+                                        .border(BorderStroke(1.dp, style.border), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(style.containerBg)
+                                                .border(BorderStroke(1.dp, style.border), RoundedCornerShape(10.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = HabitIcons.getLogTypeIcon(summary.logType),
+                                                contentDescription = summary.logType.label,
+                                                tint = style.accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = summary.logType.label,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MonoBlack
+                                            )
+                                            val habitWord = if (summary.habitCount == 1) "habit" else "habits"
+                                            Text(
+                                                text = "${summary.habitCount} $habitWord · ${summary.completedEntries} completed",
+                                                fontSize = 11.sp,
+                                                color = MonoGrayMedium
+                                            )
+                                        }
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MonoWhite)
+                                            .border(BorderStroke(1.dp, style.border), RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = metricText,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = style.accent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hide progress charts when there is insufficient completion history (§2 & §4)
             if (!progressStats.hasSufficientHistory) {
                 item {
@@ -385,7 +494,8 @@ fun ProgressScreen(
                     CompletedVsMissedPieChart(
                         completedCount = activeFilterStats.doneCount,
                         missedCount = activeFilterStats.missedCount,
-                        periodLabel = activeFilterStats.periodLabel
+                        periodLabel = activeFilterStats.periodLabel,
+                        pendingCount = activeFilterStats.pendingCount
                     )
                 }
 

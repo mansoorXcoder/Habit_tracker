@@ -40,6 +40,17 @@ data class UserProfileEntity(
         consumedLifeDatesCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 }
 
+enum class AppThemeMode(val id: String, val label: String) {
+    LIGHT("LIGHT", "Light"),
+    DARK("DARK", "Dark"),
+    SYSTEM("SYSTEM", "System");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.find { it.id.equals(id?.trim(), ignoreCase = true) } ?: LIGHT
+    }
+}
+
 enum class AppearanceMode(val id: String, val label: String) {
     BLACK_AND_WHITE("BLACK_AND_WHITE", "Black & White"),
     SYSTEM_WALLPAPER("SYSTEM_WALLPAPER", "System Wallpaper");
@@ -55,7 +66,7 @@ enum class BuiltInBackground(val id: String, val label: String) {
     ZEN_OCEAN("ZEN_OCEAN", "Zen Ocean"),
     ARCHITECTURAL_LIGHT("ARCHITECTURAL_LIGHT", "Warm Stone"),
     BOTANICAL_MIST("BOTANICAL_MIST", "Botanical"),
-    NONE("NONE", "Minimal");
+    NONE("NONE", "None");
 
     companion object {
         fun fromId(id: String?): BuiltInBackground =
@@ -79,14 +90,46 @@ data class HomeBackgroundConfig(
 
     companion object {
         const val DEFAULT_IMAGE_OPACITY = 0.85f
-        const val DEFAULT_GRADIENT_INTENSITY = 0.72f
-        const val MIN_OPACITY = 0.10f
+        const val DEFAULT_GRADIENT_INTENSITY = 0.65f
+        const val MIN_OPACITY = 0.0f
         const val MAX_OPACITY = 1.0f
-        const val MIN_GRADIENT = 0.25f
+        const val MIN_GRADIENT = 0.0f
         const val MAX_GRADIENT = 1.0f
 
         val Default = HomeBackgroundConfig()
+        val Removed = HomeBackgroundConfig(
+            selectedPreset = BuiltInBackground.NONE,
+            customImagePath = null,
+            imageOpacity = DEFAULT_IMAGE_OPACITY,
+            gradientIntensity = DEFAULT_GRADIENT_INTENSITY
+        )
     }
 }
+
+enum class BuiltInLogo(val id: String, val label: String) {
+    HEARTBEAT("HEARTBEAT", "Pulse"),
+    WINGS("WINGS", "Wings"),
+    LEAF("LEAF", "Leaf"),
+    HOPE("HOPE", "Hope"),
+    CREST("CREST", "Crest"),
+    KATANAS("KATANAS", "Blades");
+
+    companion object {
+        fun fromId(id: String?): BuiltInLogo =
+            entries.find { it.id.equals(id?.trim(), ignoreCase = true) } ?: HEARTBEAT
+    }
+}
+
+data class AppLogoConfig(
+    val selectedPreset: BuiltInLogo = BuiltInLogo.HEARTBEAT,
+    val customImagePath: String? = null
+) {
+    val isCustomLogo: Boolean get() = !customImagePath.isNullOrBlank()
+
+    companion object {
+        val Default = AppLogoConfig()
+    }
+}
+
 
 

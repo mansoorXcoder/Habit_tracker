@@ -226,7 +226,7 @@ fun MonthlyCalendarView(
                                     fontSize = 12.sp,
                                     fontWeight = if (isCompleted || isSelected || isToday) FontWeight.Bold else FontWeight.Normal,
                                     color = when {
-                                        isCompleted -> Color.White
+                                        isCompleted -> MonoWhite
                                         isSelected -> MonoBlack
                                         isToday -> MonoBlack
                                         !isCurrentMonth -> MonoGrayLight

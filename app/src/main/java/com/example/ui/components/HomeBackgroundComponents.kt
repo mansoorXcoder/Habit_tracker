@@ -26,9 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.HideImage
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -58,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.BuiltInBackground
 import com.example.data.model.HomeBackgroundConfig
+import com.example.ui.theme.AccentError
 import com.example.ui.theme.MonoBackgroundLight
 import com.example.ui.theme.MonoBlack
 import com.example.ui.theme.MonoBorder
@@ -104,8 +111,9 @@ fun rememberCustomBackgroundBitmap(customImagePath: String?): ImageBitmap? {
 }
 
 /**
- * Full-bleed immersive Home screen background image with a seamless vertical gradient
- * that melts imperceptibly into [blendColor] without any visible edge or image border.
+ * Full-bleed immersive Home screen background image with real-time opacity and seamless
+ * gradient blending into [blendColor]. Foreground UI sits in sibling layers and never inherits
+ * this backdrop's opacity.
  */
 @Composable
 fun HomeBackgroundBackdrop(
@@ -117,41 +125,47 @@ fun HomeBackgroundBackdrop(
     val customBitmap = rememberCustomBackgroundBitmap(safeConfig.customImagePath)
     val builtInRes = resolveBuiltInBackgroundRes(safeConfig.selectedPreset)
 
+    val opacity = safeConfig.imageOpacity
     val g = safeConfig.gradientIntensity
-    val topVeilAlpha = (0.28f + 0.44f * g).coerceIn(0.34f, 0.86f)
-    val midUpperAlpha = (0.20f + 0.44f * g).coerceIn(0.28f, 0.82f)
-    val midLowerAlpha = (0.56f + 0.36f * g).coerceIn(0.64f, 0.96f)
-    val nearBottomAlpha = (0.90f + 0.10f * g).coerceIn(0.92f, 1.0f)
+
+    // Real-time responsive vertical gradient scrim:
+    // At 0% intensity -> vivid top/mid with a gentle bottom dissolve so there is never a hard edge.
+    // At 100% intensity -> strong atmospheric veil matching blendColor.
+    val topVeilAlpha = (0.04f + 0.70f * g).coerceIn(0f, 0.84f)
+    val midUpperAlpha = (0.06f + 0.72f * g).coerceIn(0f, 0.86f)
+    val midLowerAlpha = (0.28f + 0.66f * g).coerceIn(0.28f, 0.95f)
+    val nearBottomAlpha = (0.72f + 0.28f * g).coerceIn(0.72f, 1.0f)
 
     Box(modifier = modifier.background(blendColor)) {
-        if (customBitmap != null) {
-            Image(
-                bitmap = customBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = safeConfig.imageOpacity,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (builtInRes != null) {
-            Image(
-                painter = painterResource(id = builtInRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = safeConfig.imageOpacity,
-                modifier = Modifier.fillMaxSize()
-            )
+        if (opacity > 0.005f) {
+            if (customBitmap != null) {
+                Image(
+                    bitmap = customBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = opacity,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (builtInRes != null) {
+                Image(
+                    painter = painterResource(id = builtInRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = opacity,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
-        if (customBitmap != null || builtInRes != null) {
-            // Seamless multi-stop gradient: ensures text readability at top and 100% seamless merge at bottom
+        if ((customBitmap != null || builtInRes != null) && opacity > 0.005f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             0.00f to blendColor.copy(alpha = topVeilAlpha),
-                            0.26f to blendColor.copy(alpha = midUpperAlpha),
-                            0.58f to blendColor.copy(alpha = midLowerAlpha),
+                            0.30f to blendColor.copy(alpha = midUpperAlpha),
+                            0.62f to blendColor.copy(alpha = midLowerAlpha),
                             0.84f to blendColor.copy(alpha = nearBottomAlpha),
                             1.00f to blendColor
                         )
@@ -162,18 +176,19 @@ fun HomeBackgroundBackdrop(
 }
 
 /**
- * Reusable text halo shadow ensuring crisp dark typography legibility over any light or dark background image.
+ * Theme-aware text halo shadow ensuring crisp legibility in both Light and Dark Mode
+ * over any custom or built-in Home background image.
  */
+@Composable
 fun readableHeroTextShadow(): Shadow = Shadow(
-    color = MonoWhite.copy(alpha = 0.88f),
+    color = MonoBackgroundLight.copy(alpha = 0.90f),
     offset = Offset(0f, 1f),
-    blurRadius = 10f
+    blurRadius = 12f
 )
 
 /**
- * Background Customization UI embedded inside Appearance Settings.
- * Allows selecting built-in backgrounds, uploading custom photos via Android Photo Picker,
- * adjusting image opacity and gradient intensity with live preview, and resetting to default.
+ * Dedicated Background Customization panel with real-time live preview, built-in backgrounds,
+ * custom JPG/PNG/WebP image upload/replace, remove/reset actions, and smooth Opacity & Gradient sliders.
  */
 @Composable
 fun HomeBackgroundCustomizationSection(
@@ -183,415 +198,516 @@ fun HomeBackgroundCustomizationSection(
     onUploadCustomImageClick: () -> Unit,
     onOpacityChange: (Float) -> Unit,
     onGradientIntensityChange: (Float) -> Unit,
+    onSliderFinished: () -> Unit = {},
+    onRemoveBackground: () -> Unit = {},
     onResetDefault: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safeConfig = config.coerced()
     val customBitmap = rememberCustomBackgroundBitmap(safeConfig.customImagePath)
+    val previewShadow = readableHeroTextShadow()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .testTag("background_customization_section")
+            .testTag("background_customization_section"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        HorizontalDivider(
-            modifier = Modifier.padding(vertical = 14.dp),
-            thickness = 1.dp,
-            color = MonoBorder
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-            ) {
-                Text(
-                    text = "Background Customization",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MonoBlack
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Choose a Home backdrop, upload your own photo, or tune its blend",
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = MonoGrayMedium
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Live Seamless Preview Box
-        Box(
+        // Live Seamless Preview Card (demonstrates that foreground cards/text remain 100% opaque)
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(16.dp))
-                .testTag("background_live_preview")
+                .testTag("background_live_preview"),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MonoBackgroundLight),
+            border = BorderStroke(1.dp, MonoBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
         ) {
-            HomeBackgroundBackdrop(
-                config = safeConfig,
-                blendColor = MonoBackgroundLight,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .fillMaxWidth()
+                    .height(176.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(MonoBlack),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                contentDescription = null,
-                                tint = MonoWhite,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "HabitFlow",
-                            style = TextStyle(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MonoBlack,
-                                shadow = readableHeroTextShadow()
-                            )
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MonoWhite.copy(alpha = 0.86f))
-                            .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = if (safeConfig.isCustomImage) "Custom Photo" else safeConfig.selectedPreset.label,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MonoBlack
-                        )
-                    }
-                }
-
-                Column {
-                    Text(
-                        text = "Good Morning,",
-                        style = TextStyle(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MonoBlack.copy(alpha = 0.72f),
-                            shadow = readableHeroTextShadow()
-                        )
-                    )
-                    Text(
-                        text = userName,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MonoBlack,
-                            shadow = readableHeroTextShadow()
-                        )
-                    )
-                    Text(
-                        text = "Small daily habits build unstoppable momentum.",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            fontSize = 10.sp,
-                            color = MonoBlack.copy(alpha = 0.75f),
-                            shadow = readableHeroTextShadow()
-                        )
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "Built-in Backgrounds",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MonoBlack
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(BuiltInBackground.entries) { preset ->
-                val isSelected = !safeConfig.isCustomImage && safeConfig.selectedPreset == preset
-                val drawableRes = resolveBuiltInBackgroundRes(preset)
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(86.dp)
-                        .clickable { onSelectBuiltIn(preset) }
-                        .testTag("bg_preset_${preset.id.lowercase()}")
-                ) {
-                    Box(
+                if (safeConfig.hasImage) {
+                    HomeBackgroundBackdrop(
+                        config = safeConfig,
+                        blendColor = MonoBackgroundLight,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(58.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MonoSurfaceVariant)
-                            .border(
-                                BorderStroke(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) MonoBlack else MonoBorder
-                                ),
-                                RoundedCornerShape(12.dp)
-                            ),
-                        contentAlignment = Alignment.Center
+                            .height(150.dp)
+                            .align(Alignment.TopCenter)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Matches updated Home top bar (empty left, streak + settings on right)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (drawableRes != null) {
-                            Image(
-                                painter = painterResource(id = drawableRes),
-                                contentDescription = preset.label,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Image,
-                                contentDescription = preset.label,
-                                tint = MonoGrayLight,
-                                modifier = Modifier.size(20.dp)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MonoWhite.copy(alpha = 0.88f))
+                                .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    safeConfig.isCustomImage -> "Custom Photo"
+                                    safeConfig.selectedPreset == BuiltInBackground.NONE -> "No Background"
+                                    else -> safeConfig.selectedPreset.label
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MonoBlack
                             )
                         }
 
-                        if (isSelected) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MonoWhite.copy(alpha = 0.90f))
+                                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "7d",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MonoBlack
+                                )
+                            }
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(5.dp)
-                                    .size(18.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(MonoBlack),
+                                    .background(MonoWhite.copy(alpha = 0.90f))
+                                    .border(BorderStroke(1.dp, MonoBorder), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = MonoWhite,
-                                    modifier = Modifier.size(11.dp)
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = null,
+                                    tint = MonoBlack,
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(5.dp))
+                    Column {
+                        Text(
+                            text = "Good Morning,",
+                            style = TextStyle(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MonoBlack.copy(alpha = 0.78f),
+                                shadow = if (safeConfig.hasImage) previewShadow else null
+                            )
+                        )
+                        Text(
+                            text = userName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MonoBlack,
+                                shadow = if (safeConfig.hasImage) previewShadow else null
+                            )
+                        )
+                    }
 
-                    Text(
-                        text = preset.label,
-                        fontSize = 10.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) MonoBlack else MonoGrayMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
+                    // Mini opaque foreground card showing text & cards are never dimmed by background opacity
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MonoWhite)
+                            .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Today's Progress",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MonoBlack
+                        )
+                        Text(
+                            text = "Foreground stays crisp",
+                            fontSize = 10.sp,
+                            color = MonoGrayMedium
+                        )
+                    }
                 }
             }
         }
 
-        if (safeConfig.isCustomImage && customBitmap != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MonoSurfaceVariant)
-                    .border(BorderStroke(1.dp, MonoBlack), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    bitmap = customBitmap,
-                    contentDescription = "Custom background thumbnail",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+        // Custom Upload & Action Buttons Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MonoWhite),
+            border = BorderStroke(1.dp, MonoBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Custom Background Image",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Upload a photo from your device (JPG, PNG, or WebP · max 10 MB)",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MonoGrayMedium
+                )
+
+                if (safeConfig.isCustomImage && customBitmap != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MonoSurfaceVariant)
+                            .border(BorderStroke(1.dp, MonoBlack), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            bitmap = customBitmap,
+                            contentDescription = "Custom background thumbnail",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Custom Image Active",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MonoBlack
+                            )
+                            Text(
+                                text = "Optimized & saved locally on device",
+                                fontSize = 10.sp,
+                                color = MonoGrayMedium
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = onUploadCustomImageClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_custom_background_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MonoBlack),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AddPhotoAlternate,
+                        contentDescription = null,
+                        tint = MonoWhite,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Custom Image Active",
+                        text = if (safeConfig.isCustomImage) "Replace Custom Image" else "Upload Custom Image",
+                        color = MonoWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRemoveBackground,
+                        enabled = safeConfig.hasImage,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("remove_background_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MonoBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = if (safeConfig.hasImage) AccentError else MonoGrayLight,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Remove",
+                            color = if (safeConfig.hasImage) AccentError else MonoGrayLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onResetDefault,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reset_background_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MonoBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = MonoBlack,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Reset Default",
+                            color = MonoBlack,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Built-in Backdrops Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MonoWhite),
+            border = BorderStroke(1.dp, MonoBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Built-in Backgrounds",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(BuiltInBackground.entries) { preset ->
+                        val isSelected = !safeConfig.isCustomImage && safeConfig.selectedPreset == preset
+                        val drawableRes = resolveBuiltInBackgroundRes(preset)
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(84.dp)
+                                .clickable { onSelectBuiltIn(preset) }
+                                .testTag("bg_preset_${preset.id.lowercase()}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MonoSurfaceVariant)
+                                    .border(
+                                        BorderStroke(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) MonoBlack else MonoBorder
+                                        ),
+                                        RoundedCornerShape(12.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (drawableRes != null) {
+                                    Image(
+                                        painter = painterResource(id = drawableRes),
+                                        contentDescription = preset.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.HideImage,
+                                        contentDescription = preset.label,
+                                        tint = MonoGrayLight,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(5.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(MonoBlack),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Selected",
+                                            tint = MonoWhite,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(5.dp))
+
+                            Text(
+                                text = preset.label,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MonoBlack else MonoGrayMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Opacity & Gradient Intensity Sliders Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MonoWhite),
+            border = BorderStroke(1.dp, MonoBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Blend & Opacity",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MonoBlack
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Adjusts only the background layer — cards, text, and icons stay 100% opaque.",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MonoGrayMedium
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Image Opacity Control
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Image Opacity",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoBlack
+                    )
+                    Text(
+                        text = "${(safeConfig.imageOpacity * 100f).roundToInt()}%",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = MonoBlack
                     )
+                }
+                Slider(
+                    value = safeConfig.imageOpacity,
+                    onValueChange = onOpacityChange,
+                    onValueChangeFinished = onSliderFinished,
+                    valueRange = HomeBackgroundConfig.MIN_OPACITY..HomeBackgroundConfig.MAX_OPACITY,
+                    enabled = safeConfig.hasImage,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MonoBlack,
+                        activeTrackColor = MonoBlack,
+                        inactiveTrackColor = MonoBorder,
+                        disabledThumbColor = MonoGrayLight,
+                        disabledActiveTrackColor = MonoBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("background_opacity_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Gradient Intensity Control
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Saved locally and blended seamlessly on Home",
-                        fontSize = 10.sp,
-                        color = MonoGrayMedium
+                        text = "Gradient Intensity",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoBlack
+                    )
+                    Text(
+                        text = "${(safeConfig.gradientIntensity * 100f).roundToInt()}%",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MonoBlack
                     )
                 }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = onUploadCustomImageClick,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("upload_custom_background_button"),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MonoBlack),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AddPhotoAlternate,
-                    contentDescription = null,
-                    tint = MonoBlack,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "Upload Image",
-                    color = MonoBlack,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            OutlinedButton(
-                onClick = onResetDefault,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("reset_background_button"),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MonoBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    tint = MonoBlack,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = "Reset Default",
-                    color = MonoBlack,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center
+                Slider(
+                    value = safeConfig.gradientIntensity,
+                    onValueChange = onGradientIntensityChange,
+                    onValueChangeFinished = onSliderFinished,
+                    valueRange = HomeBackgroundConfig.MIN_GRADIENT..HomeBackgroundConfig.MAX_GRADIENT,
+                    enabled = safeConfig.hasImage,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MonoBlack,
+                        activeTrackColor = MonoBlack,
+                        inactiveTrackColor = MonoBorder,
+                        disabledThumbColor = MonoGrayLight,
+                        disabledActiveTrackColor = MonoBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("background_gradient_slider")
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Image Opacity Control
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Image Opacity",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MonoBlack
-            )
-            Text(
-                text = "${(safeConfig.imageOpacity * 100f).roundToInt()}%",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MonoBlack
-            )
-        }
-        Slider(
-            value = safeConfig.imageOpacity,
-            onValueChange = onOpacityChange,
-            valueRange = HomeBackgroundConfig.MIN_OPACITY..HomeBackgroundConfig.MAX_OPACITY,
-            enabled = safeConfig.hasImage,
-            colors = SliderDefaults.colors(
-                thumbColor = MonoBlack,
-                activeTrackColor = MonoBlack,
-                inactiveTrackColor = MonoBorder,
-                disabledThumbColor = MonoGrayLight,
-                disabledActiveTrackColor = MonoBorder
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("background_opacity_slider")
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Gradient Intensity Control
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Gradient Intensity",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MonoBlack
-            )
-            Text(
-                text = "${(safeConfig.gradientIntensity * 100f).roundToInt()}%",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MonoBlack
-            )
-        }
-        Slider(
-            value = safeConfig.gradientIntensity,
-            onValueChange = onGradientIntensityChange,
-            valueRange = HomeBackgroundConfig.MIN_GRADIENT..HomeBackgroundConfig.MAX_GRADIENT,
-            enabled = safeConfig.hasImage,
-            colors = SliderDefaults.colors(
-                thumbColor = MonoBlack,
-                activeTrackColor = MonoBlack,
-                inactiveTrackColor = MonoBorder,
-                disabledThumbColor = MonoGrayLight,
-                disabledActiveTrackColor = MonoBorder
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("background_gradient_slider")
-        )
     }
 }

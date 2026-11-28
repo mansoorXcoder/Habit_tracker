@@ -12,8 +12,13 @@ data class CompletionRateStats(
     val missedCount: Int = 0,
     val totalScheduledCount: Int = 0,
     val completionPercent: Int = 0,
-    val periodLabel: String = ""
-)
+    val periodLabel: String = "",
+    val pendingCount: Int = 0,
+    val hasActivity: Boolean = totalScheduledCount > 0
+) {
+    val displayPercentText: String
+        get() = if (hasActivity) "$completionPercent%" else "No Activity"
+}
 
 data class TrendPoint(
     val dateString: String,
@@ -42,7 +47,34 @@ data class HabitWithLog(
     val isCompletedToday: Boolean,
     val isScheduledToday: Boolean = true,
     val currentStreak: Int = 0,
-    val totalCompletions: Int = 0
+    val totalCompletions: Int = 0,
+    val todayLogValue: Int = 0,
+    val todayLogNote: String = "",
+    val todayLogStatus: String = ""
+) {
+    val isExplicitlyMissedToday: Boolean
+        get() = !isCompletedToday && todayLogStatus.equals(HabitLogType.STATUS_MISSED, ignoreCase = true)
+}
+
+data class LogTypeSummary(
+    val logType: HabitLogType,
+    val habitCount: Int,
+    val totalLoggedValue: Int,
+    val completedEntries: Int,
+    val missedEntries: Int
+)
+
+data class CompletionCelebrationEvent(
+    val id: Long = System.currentTimeMillis(),
+    val habitTitle: String,
+    val habitCategory: String,
+    val habitIconName: String,
+    val logType: HabitLogType = HabitLogType.CHECK,
+    val loggedSummary: String = "",
+    val completedTodayCount: Int = 0,
+    val totalTodayCount: Int = 0,
+    val currentStreakDays: Int = 0,
+    val isPerfectDay: Boolean = false
 )
 
 data class HeatmapCell(
@@ -91,7 +123,8 @@ data class ProgressStats(
     val weeklyCompletionStats: CompletionRateStats = CompletionRateStats(CompletionRateFilter.WEEKLY),
     val monthlyCompletionStats: CompletionRateStats = CompletionRateStats(CompletionRateFilter.MONTHLY),
     val yearlyCompletionStats: CompletionRateStats = CompletionRateStats(CompletionRateFilter.YEARLY),
-    val categoryStats: List<CategoryStat> = emptyList()
+    val categoryStats: List<CategoryStat> = emptyList(),
+    val logTypeSummaries: List<LogTypeSummary> = emptyList()
 ) {
     fun getStatsForFilter(filter: CompletionRateFilter): CompletionRateStats {
         return when (filter) {

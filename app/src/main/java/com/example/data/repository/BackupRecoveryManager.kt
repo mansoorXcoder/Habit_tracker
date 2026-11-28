@@ -4,13 +4,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Base64
 import com.example.data.db.HabitDao
+import com.example.data.model.AppLogoConfig
+import com.example.data.model.AppThemeMode
 import com.example.data.model.AppearanceMode
 import com.example.data.model.BuiltInBackground
+import com.example.data.model.BuiltInLogo
 import com.example.data.model.CategoryEntity
 import com.example.data.model.HabitEntity
 import com.example.data.model.HabitLogEntity
+import com.example.data.model.HabitLogType
 import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.UserProfileEntity
 import kotlinx.coroutines.Dispatchers
@@ -46,12 +51,19 @@ class BackupRecoveryManager(
         private const val KEY_ACCOUNT_PASSKEY_HASH_PREFIX = "account_passkey_hash_"
         private const val KEY_FALLBACK_AES_SECRET = "local_keystore_fallback_secret"
         private const val KEY_APPEARANCE_MODE = "appearance_mode"
+        private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_BG_PRESET = "home_bg_preset"
         private const val KEY_BG_CUSTOM_PATH = "home_bg_custom_path"
         private const val KEY_BG_OPACITY = "home_bg_opacity"
         private const val KEY_BG_GRADIENT = "home_bg_gradient_intensity"
         private const val CUSTOM_BG_DIR_NAME = "backgrounds"
         private const val MAX_CUSTOM_BG_DIMENSION = 1600
+        private const val KEY_LOGO_PRESET = "app_logo_preset"
+        private const val KEY_LOGO_CUSTOM_PATH = "app_logo_custom_path"
+        private const val CUSTOM_LOGO_DIR_NAME = "logos"
+        private const val MAX_CUSTOM_LOGO_DIMENSION = 512
+        const val MAX_IMAGE_UPLOAD_BYTES = 10L * 1024L * 1024L // 10 MB limit
+        val SUPPORTED_IMAGE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
         private const val KEY_HEARTS_ENABLED = "hearts_enabled"
         private const val KEY_HAS_PROMPTED_HEARTS = "has_prompted_hearts_choice"
         private const val BACKUP_FILE_NAME = "habitflow_recovery_snapshot.json"
@@ -119,6 +131,25 @@ class BackupRecoveryManager(
         }
     }
 
+    fun getThemeMode(): AppThemeMode {
+        val ctx = context ?: return AppThemeMode.LIGHT
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            AppThemeMode.fromId(prefs.getString(KEY_THEME_MODE, AppThemeMode.LIGHT.id))
+        } catch (_: Exception) {
+            AppThemeMode.LIGHT
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        val ctx = context ?: return
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putString(KEY_THEME_MODE, mode.id).apply()
+        } catch (_: Exception) {
+        }
+    }
+
     fun getAppearanceMode(): AppearanceMode {
         val ctx = context ?: return AppearanceMode.BLACK_AND_WHITE
         return try {
@@ -176,33 +207,88 @@ class BackupRecoveryManager(
         return normalized
     }
 
+    private fun validateImageUriForUpload(ctx: Context, uri: Uri): BitmapFactory.Options {
+        val resolver = ctx.contentResolver
+        val declaredMime = resolver.getType(uri)?.lowercase()?.trim()
+        if (!declaredMime.isNullOrBlank() && declaredMime != "application/octet-stream") {
+            require(declaredMime in SUPPORTED_IMAGE_MIME_TYPES) {
+                "Unsupported image format ($declaredMime). Please select a JPG, PNG, or WebP image."
+            }
+        }
+
+        // Enforce file size limit (10 MB)
+        var fileSizeBytes = -1L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        fileSizeBytes = cursor.getLong(idx)
+                    }
+                }
+            }
+        }
+        if (fileSizeBytes <= 0L) {
+            runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0L) fileSizeBytes = afd.length
+                }
+            }
+        }
+        if (fileSizeBytes > MAX_IMAGE_UPLOAD_BYTES) {
+            throw IllegalArgumentException("Image exceeds the 10 MB size limit. Please choose a smaller image.")
+        }
+
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOptions)
+        } ?: error("Unable to read selected image.")
+
+        require(boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
+            "Selected file is not a valid image."
+        }
+        val decodedMime = boundsOptions.outMimeType?.lowercase()?.trim()
+        if (!decodedMime.isNullOrBlank()) {
+            require(decodedMime in SUPPORTED_IMAGE_MIME_TYPES) {
+                "Unsupported image format ($decodedMime). Please select a JPG, PNG, or WebP image."
+            }
+        }
+        return boundsOptions
+    }
+
+    private fun decodeDownsampledBitmap(ctx: Context, uri: Uri, boundsOptions: BitmapFactory.Options, maxDimension: Int): Bitmap {
+        var sampleSize = 1
+        while (
+            (boundsOptions.outWidth / sampleSize) > maxDimension ||
+            (boundsOptions.outHeight / sampleSize) > maxDimension
+        ) {
+            sampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOptions)
+        } ?: error("Failed to decode selected image.")
+
+        val maxSide = maxOf(decoded.width, decoded.height)
+        if (maxSide <= maxDimension) return decoded
+
+        val scale = maxDimension.toFloat() / maxSide.toFloat()
+        val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+        if (scaled != decoded) {
+            decoded.recycle()
+        }
+        return scaled
+    }
+
     suspend fun importCustomBackgroundImage(uri: Uri): Result<HomeBackgroundConfig> = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = context ?: error("Application context unavailable.")
-            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOptions)
-            } ?: error("Unable to read selected image.")
-
-            require(boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
-                "Selected file is not a valid image."
-            }
-
-            var sampleSize = 1
-            while (
-                (boundsOptions.outWidth / sampleSize) > MAX_CUSTOM_BG_DIMENSION ||
-                (boundsOptions.outHeight / sampleSize) > MAX_CUSTOM_BG_DIMENSION
-            ) {
-                sampleSize *= 2
-            }
-
-            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOptions)
-            } ?: error("Failed to decode selected image.")
+            val boundsOptions = validateImageUriForUpload(ctx, uri)
+            val bitmap = decodeDownsampledBitmap(ctx, uri, boundsOptions, MAX_CUSTOM_BG_DIMENSION)
 
             val bgDir = File(ctx.filesDir, CUSTOM_BG_DIR_NAME).apply { mkdirs() }
-            // Remove older custom background files to keep storage tidy
             bgDir.listFiles()?.forEach { oldFile ->
                 if (oldFile.isFile && oldFile.name.startsWith("custom_home_bg_")) {
                     runCatching { oldFile.delete() }
@@ -225,7 +311,7 @@ class BackupRecoveryManager(
         }
     }
 
-    fun resetHomeBackgroundConfig(): HomeBackgroundConfig {
+    private fun deleteCustomBackgroundFiles() {
         context?.let { ctx ->
             runCatching {
                 val bgDir = File(ctx.filesDir, CUSTOM_BG_DIR_NAME)
@@ -238,7 +324,89 @@ class BackupRecoveryManager(
                 }
             }
         }
+    }
+
+    fun removeHomeBackgroundConfig(): HomeBackgroundConfig {
+        deleteCustomBackgroundFiles()
+        return saveHomeBackgroundConfig(HomeBackgroundConfig.Removed)
+    }
+
+    fun resetHomeBackgroundConfig(): HomeBackgroundConfig {
+        deleteCustomBackgroundFiles()
         return saveHomeBackgroundConfig(HomeBackgroundConfig.Default)
+    }
+
+    fun getAppLogoConfig(): AppLogoConfig {
+        val ctx = context ?: return AppLogoConfig.Default
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val preset = BuiltInLogo.fromId(prefs.getString(KEY_LOGO_PRESET, BuiltInLogo.HEARTBEAT.id))
+            val rawCustomPath = prefs.getString(KEY_LOGO_CUSTOM_PATH, null)?.takeIf { it.isNotBlank() }
+            val validCustomPath = rawCustomPath?.takeIf { File(it).exists() }
+            AppLogoConfig(
+                selectedPreset = preset,
+                customImagePath = validCustomPath
+            )
+        } catch (_: Exception) {
+            AppLogoConfig.Default
+        }
+    }
+
+    fun saveAppLogoConfig(config: AppLogoConfig): AppLogoConfig {
+        val ctx = context ?: return config
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_LOGO_PRESET, config.selectedPreset.id)
+                .putString(KEY_LOGO_CUSTOM_PATH, config.customImagePath ?: "")
+                .apply()
+        } catch (_: Exception) {
+        }
+        return config
+    }
+
+    suspend fun importCustomLogoImage(uri: Uri): Result<AppLogoConfig> = withContext(Dispatchers.IO) {
+        runCatching {
+            val ctx = context ?: error("Application context unavailable.")
+            val boundsOptions = validateImageUriForUpload(ctx, uri)
+            val bitmap = decodeDownsampledBitmap(ctx, uri, boundsOptions, MAX_CUSTOM_LOGO_DIMENSION)
+
+            val logoDir = File(ctx.filesDir, CUSTOM_LOGO_DIR_NAME).apply { mkdirs() }
+            logoDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.isFile && oldFile.name.startsWith("custom_app_logo_")) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
+            // Use lossless PNG so transparent logos retain crisp alpha channels
+            val targetFile = File(logoDir, "custom_app_logo_${System.currentTimeMillis()}.png")
+            try {
+                FileOutputStream(targetFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+
+            val current = getAppLogoConfig()
+            saveAppLogoConfig(current.copy(customImagePath = targetFile.absolutePath))
+        }
+    }
+
+    fun resetAppLogoConfig(): AppLogoConfig {
+        context?.let { ctx ->
+            runCatching {
+                val logoDir = File(ctx.filesDir, CUSTOM_LOGO_DIR_NAME)
+                if (logoDir.exists()) {
+                    logoDir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name.startsWith("custom_app_logo_")) {
+                            file.delete()
+                        }
+                    }
+                }
+            }
+        }
+        return saveAppLogoConfig(AppLogoConfig.Default)
     }
 
     fun isHeartsEnabled(): Boolean {
@@ -293,11 +461,13 @@ class BackupRecoveryManager(
             val habits = dao.getAllHabitsList()
             val logs = dao.getAllLogsSync()
             val appearanceMode = getAppearanceMode()
+            val themeMode = getThemeMode()
             val homeBg = getHomeBackgroundConfig()
+            val appLogo = getAppLogoConfig()
             val heartsEnabled = isHeartsEnabled()
 
             val root = JSONObject()
-            root.put("version", 3)
+            root.put("version", 4)
             root.put("exportedAt", System.currentTimeMillis())
 
             val profileObj = JSONObject().apply {
@@ -318,10 +488,12 @@ class BackupRecoveryManager(
             root.put("profile", profileObj)
 
             val settingsObj = JSONObject().apply {
+                put("themeMode", themeMode.id)
                 put("appearanceMode", appearanceMode.id)
                 put("homeBgPreset", homeBg.selectedPreset.id)
                 put("homeBgOpacity", homeBg.imageOpacity.toDouble())
                 put("homeBgGradientIntensity", homeBg.gradientIntensity.toDouble())
+                put("appLogoPreset", appLogo.selectedPreset.id)
                 put("heartsEnabled", heartsEnabled)
                 put("morningReminderEnabled", profile.morningReminderEnabled)
                 put("morningReminderTime", profile.morningReminderTime)
@@ -330,7 +502,8 @@ class BackupRecoveryManager(
             root.put("settings", settingsObj)
 
             val statsObj = JSONObject().apply {
-                put("totalHabits", habits.size)
+                put("totalHabits", habits.count { it.isActiveNow() })
+                put("totalHistoricalHabits", habits.size)
                 put("totalCompletions", logs.count { it.completed })
                 put("livesCount", profile.livesCount)
                 put("maxLivesCount", profile.maxLivesCount)
@@ -352,7 +525,7 @@ class BackupRecoveryManager(
             root.put("categories", catArray)
 
             val habitArray = JSONArray()
-            habits.take(UserProfileEntity.MAX_HABITS_LIMIT).forEach { h ->
+            habits.forEach { h ->
                 habitArray.put(
                     JSONObject().apply {
                         put("id", h.id)
@@ -361,11 +534,20 @@ class BackupRecoveryManager(
                         put("category", h.category.take(HabitRepository.MAX_CATEGORY_LENGTH))
                         put("iconName", h.iconName.take(30))
                         put("goalDuration", h.goalDuration.take(HabitRepository.MAX_DURATION_LENGTH))
-                        put("frequency", h.frequency.take(20))
+                        put("frequency", h.frequency.take(HabitRepository.MAX_FREQUENCY_LENGTH))
                         put("reminderTime", h.reminderTime.take(20))
                         put("reminderEnabled", h.reminderEnabled)
                         put("orderIndex", h.orderIndex)
                         put("createdAt", h.createdAt)
+                        put("logType", h.resolvedLogType().id)
+                        put("targetValue", h.resolvedTargetValue())
+                        put("effectiveStartDate", h.effectiveStartDate.take(10))
+                        put("isArchived", h.isArchived)
+                        put("archivedAtDate", h.archivedAtDate.take(10))
+                        put("isDeleted", h.isDeleted)
+                        put("deletedAtDate", h.deletedAtDate.take(10))
+                        put("inactiveRanges", h.inactiveRanges.take(2000))
+                        put("scheduleHistory", h.scheduleHistory.take(4000))
                     }
                 )
             }
@@ -379,6 +561,11 @@ class BackupRecoveryManager(
                         put("dateString", l.dateString)
                         put("completed", l.completed)
                         put("completedAt", l.completedAt)
+                        put("logValue", l.logValue)
+                        put("logNote", l.logNote.take(HabitLogType.MAX_LOG_NOTE_LENGTH))
+                        put("logStatus", l.logStatus.take(20))
+                        put("targetSnapshot", l.targetSnapshot)
+                        put("logUid", l.logUid.take(64))
                     }
                 )
             }
@@ -390,7 +577,10 @@ class BackupRecoveryManager(
         }
     }
 
-    suspend fun restoreFromSnapshotJson(jsonString: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun restoreFromSnapshotJson(
+        jsonString: String,
+        forceOverwrite: Boolean = true
+    ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmed = jsonString.trim()
             require(trimmed.isNotBlank()) { "Backup data is empty." }
@@ -415,10 +605,19 @@ class BackupRecoveryManager(
 
             val settingsObj = root.optJSONObject("settings")
             val profileObj = root.optJSONObject("profile")
+            val importedTheme = settingsObj?.optString("themeMode", "")
+            if (!importedTheme.isNullOrBlank()) {
+                setThemeMode(AppThemeMode.fromId(importedTheme))
+            }
             val importedAppearance = settingsObj?.optString("appearanceMode", "")
                 ?.ifBlank { profileObj?.optString("appearanceMode", "") ?: "" }
             if (!importedAppearance.isNullOrBlank()) {
                 setAppearanceMode(AppearanceMode.fromId(importedAppearance))
+            }
+            val importedLogoPreset = settingsObj?.optString("appLogoPreset", "")
+            if (!importedLogoPreset.isNullOrBlank()) {
+                val currentLogo = getAppLogoConfig()
+                saveAppLogoConfig(currentLogo.copy(selectedPreset = BuiltInLogo.fromId(importedLogoPreset)))
             }
             if (settingsObj != null && settingsObj.has("heartsEnabled")) {
                 setHeartsEnabled(settingsObj.optBoolean("heartsEnabled", false))
@@ -450,6 +649,12 @@ class BackupRecoveryManager(
             }
 
             val existingProfile = dao.getUserProfileSync() ?: UserProfileEntity()
+            val incomingExportedAt = root.optLong("exportedAt", 0L)
+            if (!forceOverwrite && incomingExportedAt > 0L && existingProfile.lastSyncedAt > incomingExportedAt) {
+                throw IllegalStateException(
+                    "Backup snapshot is older than the currently synced data. Confirm overwrite to restore an older snapshot."
+                )
+            }
             val restoredProfile = if (profileObj != null) {
                 existingProfile.copy(
                     userName = profileObj.optString("userName", existingProfile.userName)
@@ -481,11 +686,14 @@ class BackupRecoveryManager(
                             ?: existingProfile.customMorningMessage
                     ).take(HabitRepository.MAX_SUBTITLE_LENGTH),
                     hasSeededInitialData = true,
-                    lastSyncedAt = System.currentTimeMillis(),
+                    lastSyncedAt = maxOf(System.currentTimeMillis(), incomingExportedAt),
                     updatedAt = System.currentTimeMillis()
                 )
             } else {
-                existingProfile.copy(hasSeededInitialData = true, lastSyncedAt = System.currentTimeMillis())
+                existingProfile.copy(
+                    hasSeededInitialData = true,
+                    lastSyncedAt = maxOf(System.currentTimeMillis(), incomingExportedAt)
+                )
             }
 
             // Parse and deduplicate categories by case-insensitive name with strict length bounds
@@ -507,48 +715,76 @@ class BackupRecoveryManager(
                 }
             }
 
-            // Parse and deduplicate habits by ID and case-insensitive title (up to MAX_HABITS_LIMIT = 10)
+            // Parse and deduplicate habits: cap active habits at MAX_HABITS_LIMIT (10) while preserving archived/deleted history
             val habitArray = root.optJSONArray("habits") ?: JSONArray()
             val habitsList = mutableListOf<HabitEntity>()
-            val seenTitles = mutableSetOf<String>()
+            val seenActiveTitles = mutableSetOf<String>()
+            val seenIds = mutableSetOf<Long>()
             val idRemap = mutableMapOf<Long, Long>()
+            var activeImportedCount = 0
 
-            for (i in 0 until habitArray.length()) {
-                if (habitsList.size >= UserProfileEntity.MAX_HABITS_LIMIT) break
+            val maxTotalHabits = minOf(habitArray.length(), 200)
+            for (i in 0 until maxTotalHabits) {
                 val obj = habitArray.getJSONObject(i)
                 val title = obj.optString("title", "")
                     .trim()
                     .take(HabitRepository.MAX_TITLE_LENGTH)
                 if (title.isEmpty()) continue
-                val key = title.lowercase()
+
+                val isArchived = obj.optBoolean("isArchived", false)
+                val isDeleted = obj.optBoolean("isDeleted", false)
+                val isActive = !isArchived && !isDeleted
+
+                if (isActive && activeImportedCount >= UserProfileEntity.MAX_HABITS_LIMIT) continue
+                val titleKey = title.lowercase()
+                if (isActive && titleKey in seenActiveTitles) continue
+
                 val rawId = obj.optLong("id", (i + 1).toLong())
-                if (key !in seenTitles) {
-                    seenTitles.add(key)
-                    val assignedId = if (rawId > 0L) rawId else (i + 1).toLong()
-                    idRemap[rawId] = assignedId
-                    habitsList.add(
-                        HabitEntity(
-                            id = assignedId,
-                            title = title,
-                            subtitle = obj.optString("subtitle", "")
-                                .trim()
-                                .take(HabitRepository.MAX_SUBTITLE_LENGTH),
-                            category = obj.optString("category", "Productivity")
-                                .trim()
-                                .take(HabitRepository.MAX_CATEGORY_LENGTH)
-                                .ifEmpty { "Productivity" },
-                            iconName = obj.optString("iconName", "code").trim().take(30),
-                            goalDuration = obj.optString("goalDuration", "30 min")
-                                .trim()
-                                .take(HabitRepository.MAX_DURATION_LENGTH),
-                            frequency = obj.optString("frequency", "Daily").trim().take(20),
-                            reminderTime = obj.optString("reminderTime", "9:00 AM").trim().take(20),
-                            reminderEnabled = obj.optBoolean("reminderEnabled", true),
-                            orderIndex = obj.optInt("orderIndex", i),
-                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
-                        )
-                    )
+                var assignedId = if (rawId > 0L) rawId else (i + 1).toLong()
+                while (assignedId in seenIds) {
+                    assignedId++
                 }
+                seenIds.add(assignedId)
+                if (isActive) {
+                    seenActiveTitles.add(titleKey)
+                    activeImportedCount++
+                }
+                idRemap[rawId] = assignedId
+
+                habitsList.add(
+                    HabitEntity(
+                        id = assignedId,
+                        title = title,
+                        subtitle = obj.optString("subtitle", "")
+                            .trim()
+                            .take(HabitRepository.MAX_SUBTITLE_LENGTH),
+                        category = obj.optString("category", "Productivity")
+                            .trim()
+                            .take(HabitRepository.MAX_CATEGORY_LENGTH)
+                            .ifEmpty { "Productivity" },
+                        iconName = obj.optString("iconName", "code").trim().take(30),
+                        goalDuration = obj.optString("goalDuration", "30 min")
+                            .trim()
+                            .take(HabitRepository.MAX_DURATION_LENGTH),
+                        frequency = obj.optString("frequency", "Daily")
+                            .trim()
+                            .take(HabitRepository.MAX_FREQUENCY_LENGTH),
+                        reminderTime = obj.optString("reminderTime", "9:00 AM").trim().take(20),
+                        reminderEnabled = obj.optBoolean("reminderEnabled", true),
+                        orderIndex = obj.optInt("orderIndex", i),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                        logType = HabitLogType.fromId(obj.optString("logType", HabitLogType.CHECK.id)).id,
+                        targetValue = obj.optInt("targetValue", 1)
+                            .coerceIn(HabitLogType.MIN_TARGET_VALUE, HabitLogType.MAX_TARGET_VALUE),
+                        effectiveStartDate = obj.optString("effectiveStartDate", "").trim().take(10),
+                        isArchived = isArchived,
+                        archivedAtDate = obj.optString("archivedAtDate", "").trim().take(10),
+                        isDeleted = isDeleted,
+                        deletedAtDate = obj.optString("deletedAtDate", "").trim().take(10),
+                        inactiveRanges = obj.optString("inactiveRanges", "").trim().take(2000),
+                        scheduleHistory = obj.optString("scheduleHistory", "").trim().take(4000)
+                    )
+                )
             }
 
             val validHabitIds = habitsList.map { it.id }.toSet()
@@ -568,7 +804,13 @@ class BackupRecoveryManager(
                         habitId = mappedHabitId,
                         dateString = dateStr,
                         completed = obj.optBoolean("completed", false),
-                        completedAt = obj.optLong("completedAt", System.currentTimeMillis())
+                        completedAt = obj.optLong("completedAt", System.currentTimeMillis()),
+                        logValue = obj.optInt("logValue", 0)
+                            .coerceIn(HabitLogType.MIN_LOG_VALUE, HabitLogType.MAX_LOG_VALUE),
+                        logNote = obj.optString("logNote", "").trim().take(HabitLogType.MAX_LOG_NOTE_LENGTH),
+                        logStatus = obj.optString("logStatus", "").trim().take(20),
+                        targetSnapshot = obj.optInt("targetSnapshot", 0).coerceAtLeast(0),
+                        logUid = obj.optString("logUid", "${mappedHabitId}_${dateStr}").trim().take(64)
                     )
                 }
             }
@@ -581,7 +823,7 @@ class BackupRecoveryManager(
             )
 
             persistMirrorSnapshot(jsonString, restoredProfile.userEmail)
-            habitsList.size
+            activeImportedCount
         }
     }
 
