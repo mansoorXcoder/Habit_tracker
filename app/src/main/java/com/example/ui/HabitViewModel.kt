@@ -28,6 +28,8 @@ import com.example.data.repository.AppLogger
 import com.example.data.repository.HabitRepository
 import com.example.data.model.HabitLifecycle
 import com.example.receiver.NotificationHelper
+import com.example.ui.components.AppIconCatalog
+import com.example.ui.components.LauncherIconManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,7 +68,10 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     private val _appLogoConfig = MutableStateFlow(repository.backupManager.getAppLogoConfig())
     val appLogoConfig: StateFlow<AppLogoConfig> = _appLogoConfig.asStateFlow()
 
-    // Streaks & Hearts state (ask user before enabling Hearts; configurable in Settings)
+    // Streaks & Hearts state (customizable threshold 0–100%, default 70%; ask user before enabling Hearts)
+    private val _streakThresholdPercent = MutableStateFlow(repository.backupManager.getStreakThresholdPercent())
+    val streakThresholdPercent: StateFlow<Int> = _streakThresholdPercent.asStateFlow()
+
     private val _heartsEnabled = MutableStateFlow(repository.backupManager.isHeartsEnabled())
     val heartsEnabled: StateFlow<Boolean> = _heartsEnabled.asStateFlow()
 
@@ -169,7 +174,8 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 _currentDateStr.flatMapLatest { dateStr -> repository.getHabitsForDate(dateStr) },
                 repository.getProgressStatsForDateFlow(
                     heartsEnabledFlow = _heartsEnabled,
-                    currentDateStrFlow = _currentDateStr
+                    currentDateStrFlow = _currentDateStr,
+                    streakThresholdFlow = _streakThresholdPercent
                 )
             ) { habits, stats ->
                 habits to stats
@@ -798,13 +804,29 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
         postSuccess("Home background reset to default.")
     }
 
-    fun selectBuiltInLogo(preset: BuiltInLogo) {
+    fun selectAppIcon(iconId: String) {
+        val normalized = AppLogoConfig.normalizeIconId(iconId)
+        val matchedPreset = BuiltInLogo.entries.find { it.iconKey == normalized }
+            ?: _appLogoConfig.value.selectedPreset
         val updated = repository.backupManager.saveAppLogoConfig(
-            AppLogoConfig(selectedPreset = preset, customImagePath = null)
+            AppLogoConfig(
+                selectedPreset = matchedPreset,
+                customImagePath = null,
+                selectedIconId = normalized
+            )
         )
         _appLogoConfig.value = updated
-        appLogger.i("Appearance", "App logo set to ${preset.label}.")
-        postSuccess("App logo updated to ${preset.label}.")
+        val appliedLauncher = LauncherIconManager.applyLauncherIcon(getApplication(), normalized)
+        val label = AppIconCatalog.formatDisplayLabel(normalized)
+        appLogger.i("Appearance", "App icon set to $normalized (homeScreenUpdated=$appliedLauncher).")
+        postSuccess(
+            if (appliedLauncher) "App icon updated to $label"
+            else "In-app icon updated to $label"
+        )
+    }
+
+    fun selectBuiltInLogo(preset: BuiltInLogo) {
+        selectAppIcon(preset.iconKey)
     }
 
     fun uploadCustomLogoImage(uri: Uri) {
@@ -812,7 +834,7 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
             repository.backupManager.importCustomLogoImage(uri).onSuccess { updated ->
                 _appLogoConfig.value = updated
                 appLogger.i("Appearance", "Custom app logo uploaded.")
-                postSuccess("Custom app logo saved.")
+                postSuccess("Custom app logo saved")
             }.onFailure { err ->
                 appLogger.e("Appearance", "Custom logo upload failed: ${err.localizedMessage}")
                 postError(err.localizedMessage ?: "Could not load selected logo image.")
@@ -823,8 +845,20 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
     fun resetAppLogo() {
         val reset = repository.backupManager.resetAppLogoConfig()
         _appLogoConfig.value = reset
-        appLogger.i("Appearance", "App logo reset to default.")
-        postSuccess("App logo reset to default.")
+        LauncherIconManager.applyLauncherIcon(getApplication(), AppLogoConfig.DEFAULT_ICON_ID)
+        appLogger.i("Appearance", "App icon reset to default.")
+        postSuccess("App icon reset to default")
+    }
+
+    fun updateStreakThreshold(percent: Int) {
+        val clamped = percent.coerceIn(
+            UserProfileEntity.MIN_STREAK_THRESHOLD_PERCENT,
+            UserProfileEntity.MAX_STREAK_THRESHOLD_PERCENT
+        )
+        repository.backupManager.setStreakThresholdPercent(clamped)
+        _streakThresholdPercent.value = clamped
+        appLogger.i("Settings", "Streak threshold updated to $clamped%.")
+        postSuccess("Streak threshold set to $clamped%")
     }
 
     fun completeHeartsPrompt(enableHearts: Boolean) {
@@ -895,8 +929,13 @@ class HabitViewModel(application: Application) : AndroidViewModel(application) {
                 _themeMode.value = repository.backupManager.getThemeMode()
                 _appearanceMode.value = repository.backupManager.getAppearanceMode()
                 _homeBackgroundConfig.value = repository.backupManager.getHomeBackgroundConfig()
-                _appLogoConfig.value = repository.backupManager.getAppLogoConfig()
+                val restoredLogo = repository.backupManager.getAppLogoConfig()
+                _appLogoConfig.value = restoredLogo
+                if (!restoredLogo.isCustomLogo) {
+                    LauncherIconManager.applyLauncherIcon(getApplication(), restoredLogo.resolvedIconId())
+                }
                 _heartsEnabled.value = repository.backupManager.isHeartsEnabled()
+                _streakThresholdPercent.value = repository.backupManager.getStreakThresholdPercent()
                 appLogger.i("Backup", "Restored $count habits from backup snapshot.")
                 postSuccess("Successfully recovered $count habits, history, and settings!")
             }.onFailure { err ->

@@ -80,6 +80,7 @@ import com.example.data.model.HomeBackgroundConfig
 import com.example.data.model.UserProfileEntity
 import com.example.data.repository.AppLogEntry
 import com.example.data.repository.AppLogLevel
+import com.example.ui.components.AppIconCatalog
 import com.example.ui.components.AppLogoCustomizationSection
 import com.example.ui.components.CustomTimePickerDialog
 import com.example.ui.components.HabitFlowLogoBadge
@@ -114,6 +115,7 @@ fun ProfileScreen(
     onRemoveHomeBackground: () -> Unit = {},
     onResetHomeBackground: () -> Unit = {},
     appLogoConfig: AppLogoConfig = AppLogoConfig.Default,
+    onSelectAppIcon: (String) -> Unit = {},
     onSelectBuiltInLogo: (BuiltInLogo) -> Unit = {},
     onUploadCustomLogo: (Uri) -> Unit = {},
     onResetAppLogo: () -> Unit = {},
@@ -132,6 +134,8 @@ fun ProfileScreen(
     totalHabits: Int,
     livesCount: Int = userProfile.livesCount,
     perfectDaysCount: Int = 0,
+    streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT,
+    onUpdateStreakThreshold: (Int) -> Unit = {},
     heartsEnabled: Boolean = false,
     onSetHeartsEnabled: (Boolean) -> Unit = {},
     logsEnabled: Boolean = true,
@@ -398,6 +402,7 @@ fun ProfileScreen(
                         )
                         SettingsDetailPage.APP_LOGO -> AppLogoCustomizationSection(
                             config = appLogoConfig,
+                            onSelectAppIcon = onSelectAppIcon,
                             onSelectBuiltIn = onSelectBuiltInLogo,
                             onUploadCustomLogoClick = {
                                 pickLogoImageLauncher.launch(
@@ -409,11 +414,14 @@ fun ProfileScreen(
                         SettingsDetailPage.STREAKS_AND_HEARTS -> StreaksHeartsSettingsCard(
                             heartsEnabled = heartsEnabled,
                             livesCount = livesCount,
-                            onSetHeartsEnabled = onSetHeartsEnabled
+                            onSetHeartsEnabled = onSetHeartsEnabled,
+                            streakThresholdPercent = streakThresholdPercent,
+                            onUpdateStreakThreshold = onUpdateStreakThreshold
                         )
                         SettingsDetailPage.ABOUT -> AboutHabitFlowDetailContent(
                             appLogoConfig = appLogoConfig,
-                            heartsEnabled = heartsEnabled
+                            heartsEnabled = heartsEnabled,
+                            streakThresholdPercent = streakThresholdPercent
                         )
                     }
                 }
@@ -538,7 +546,7 @@ fun ProfileScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                                StatCard(value = "$currentStreak d", label = "${streakThresholdPercent}% Streak", modifier = Modifier.weight(1f))
                                 StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
                             }
                             Row(
@@ -554,7 +562,7 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            StatCard(value = "$currentStreak d", label = "70% Streak", modifier = Modifier.weight(1f))
+                            StatCard(value = "$currentStreak d", label = "${streakThresholdPercent}% Streak", modifier = Modifier.weight(1f))
                             StatCard(value = "$perfectDaysCount", label = "100% Days", modifier = Modifier.weight(1f))
                             StatCard(value = "$completionRate%", label = "Completion", modifier = Modifier.weight(1f))
                             StatCard(value = "$totalHabits", label = "Routines", modifier = Modifier.weight(1f))
@@ -606,7 +614,11 @@ fun ProfileScreen(
                         homeBackgroundConfig.selectedPreset == BuiltInBackground.NONE -> "None"
                         else -> homeBackgroundConfig.selectedPreset.label
                     }
-                    val logoSummary = if (appLogoConfig.isCustomLogo) "Custom" else appLogoConfig.selectedPreset.label
+                    val logoSummary = if (appLogoConfig.isCustomLogo) {
+                        "Custom"
+                    } else {
+                        AppIconCatalog.formatDisplayLabel(appLogoConfig.resolvedIconId())
+                    }
 
                     SettingsSectionGroup(title = "PREFERENCES") {
                         SettingsGroupRow(
@@ -627,7 +639,7 @@ fun ProfileScreen(
                         SettingsGroupDivider()
                         SettingsGroupRow(
                             icon = Icons.Default.AppShortcut,
-                            title = "App Logo",
+                            title = "App Icon & Logo",
                             currentValue = logoSummary,
                             onClick = { activeDetailPage = SettingsDetailPage.APP_LOGO },
                             testTagName = "settings_row_app_logo"
@@ -636,7 +648,7 @@ fun ProfileScreen(
                         SettingsGroupRow(
                             icon = Icons.Default.Favorite,
                             title = "Streaks & Hearts",
-                            currentValue = if (heartsEnabled) "$livesCount Lives" else "Streaks Only",
+                            currentValue = if (heartsEnabled) "${streakThresholdPercent}% · $livesCount Lives" else "${streakThresholdPercent}% Threshold",
                             onClick = { activeDetailPage = SettingsDetailPage.STREAKS_AND_HEARTS },
                             testTagName = "settings_row_streaks_hearts"
                         )

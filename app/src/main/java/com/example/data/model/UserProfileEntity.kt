@@ -30,6 +30,9 @@ data class UserProfileEntity(
         const val MAX_HABITS_LIMIT = 10
         const val NEW_USER_MAX_HABITS = 10
         const val STREAK_DAYS_FOR_LIFE_REWARD = 7
+        const val DEFAULT_STREAK_THRESHOLD_PERCENT = 70
+        const val MIN_STREAK_THRESHOLD_PERCENT = 0
+        const val MAX_STREAK_THRESHOLD_PERCENT = 100
         const val STREAK_THRESHOLD_RATIO = 0.70f
     }
 
@@ -106,28 +109,55 @@ data class HomeBackgroundConfig(
     }
 }
 
-enum class BuiltInLogo(val id: String, val label: String) {
-    HEARTBEAT("HEARTBEAT", "Pulse"),
-    WINGS("WINGS", "Wings"),
-    LEAF("LEAF", "Leaf"),
-    HOPE("HOPE", "Hope"),
-    CREST("CREST", "Crest"),
-    KATANAS("KATANAS", "Blades");
+enum class BuiltInLogo(val id: String, val label: String, val iconKey: String) {
+    HEARTBEAT("HEARTBEAT", "Pulse", "heartbeat_line"),
+    WINGS("WINGS", "Wings", "wings_of_freedom"),
+    LEAF("LEAF", "Leaf", "leaf_village"),
+    HOPE("HOPE", "Hope", "kanji_kibou_hope"),
+    CREST("CREST", "Crest", "triforce_crest"),
+    KATANAS("KATANAS", "Blades", "crossed_katanas");
 
     companion object {
-        fun fromId(id: String?): BuiltInLogo =
-            entries.find { it.id.equals(id?.trim(), ignoreCase = true) } ?: HEARTBEAT
+        fun fromId(id: String?): BuiltInLogo {
+            val clean = id?.trim() ?: return HEARTBEAT
+            return entries.find {
+                it.id.equals(clean, ignoreCase = true) || it.iconKey.equals(clean, ignoreCase = true)
+            } ?: HEARTBEAT
+        }
     }
 }
 
 data class AppLogoConfig(
     val selectedPreset: BuiltInLogo = BuiltInLogo.HEARTBEAT,
+    val selectedIconId: String = DEFAULT_ICON_ID,
     val customImagePath: String? = null
 ) {
     val isCustomLogo: Boolean get() = !customImagePath.isNullOrBlank()
 
+    fun resolvedIconId(): String = selectedIconId.trim().lowercase().ifEmpty { selectedPreset.iconKey }
+
     companion object {
-        val Default = AppLogoConfig()
+        const val DEFAULT_ICON_ID = "default"
+        val Default = AppLogoConfig(
+            selectedPreset = BuiltInLogo.HEARTBEAT,
+            selectedIconId = DEFAULT_ICON_ID,
+            customImagePath = null
+        )
+
+        fun normalizeIconId(rawId: String?): String {
+            val clean = rawId?.trim()?.lowercase()?.removeSuffix(".png")?.removeSuffix(".webp")?.removeSuffix(".jpg")?.removeSuffix(".jpeg")
+            if (clean.isNullOrBlank()) return DEFAULT_ICON_ID
+            return when (clean) {
+                "default", "habitflow" -> DEFAULT_ICON_ID
+                "heartbeat" -> "heartbeat_line"
+                "wings" -> "wings_of_freedom"
+                "leaf" -> "leaf_village"
+                "hope" -> "kanji_kibou_hope"
+                "crest" -> "triforce_crest"
+                "katanas" -> "crossed_katanas"
+                else -> clean
+            }
+        }
     }
 }
 

@@ -865,7 +865,8 @@ internal fun DataAndLogsDetailContent(
 @Composable
 internal fun AboutHabitFlowDetailContent(
     appLogoConfig: AppLogoConfig,
-    heartsEnabled: Boolean
+    heartsEnabled: Boolean,
+    streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Card(
@@ -907,9 +908,9 @@ internal fun AboutHabitFlowDetailContent(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = if (heartsEnabled) {
-                        "Small Habits · Big Changes. Build daily momentum with a 70% streak threshold, optional Hearts recovery lives, visual heatmaps, and encrypted offline backups."
+                        "Small Habits · Big Changes. Build daily momentum with a ${streakThresholdPercent}% streak threshold, optional Hearts recovery lives, visual heatmaps, and encrypted offline backups."
                     } else {
-                        "Small Habits · Big Changes. Build daily momentum with a 70% streak threshold, visual activity heatmaps, and encrypted offline backups."
+                        "Small Habits · Big Changes. Build daily momentum with a ${streakThresholdPercent}% streak threshold, visual activity heatmaps, and encrypted offline backups."
                     },
                     fontSize = 12.sp,
                     lineHeight = 18.sp,

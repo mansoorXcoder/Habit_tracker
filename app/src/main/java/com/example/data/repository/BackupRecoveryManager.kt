@@ -3,7 +3,10 @@ package com.example.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import com.example.data.db.HabitDao
@@ -23,7 +26,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -59,13 +64,25 @@ class BackupRecoveryManager(
         private const val CUSTOM_BG_DIR_NAME = "backgrounds"
         private const val MAX_CUSTOM_BG_DIMENSION = 1600
         private const val KEY_LOGO_PRESET = "app_logo_preset"
+        private const val KEY_LOGO_ICON_ID = "app_logo_icon_id"
         private const val KEY_LOGO_CUSTOM_PATH = "app_logo_custom_path"
         private const val CUSTOM_LOGO_DIR_NAME = "logos"
         private const val MAX_CUSTOM_LOGO_DIMENSION = 512
         const val MAX_IMAGE_UPLOAD_BYTES = 10L * 1024L * 1024L // 10 MB limit
-        val SUPPORTED_IMAGE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+        val SUPPORTED_IMAGE_MIME_TYPES = setOf(
+            "image/jpeg",
+            "image/jpg",
+            "image/png",
+            "image/webp",
+            "image/heic",
+            "image/heif",
+            "image/bmp",
+            "image/x-ms-bmp",
+            "image/gif"
+        )
         private const val KEY_HEARTS_ENABLED = "hearts_enabled"
         private const val KEY_HAS_PROMPTED_HEARTS = "has_prompted_hearts_choice"
+        private const val KEY_STREAK_THRESHOLD_PERCENT = "streak_threshold_percent"
         private const val BACKUP_FILE_NAME = "habitflow_recovery_snapshot.json"
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -207,56 +224,135 @@ class BackupRecoveryManager(
         return normalized
     }
 
-    private fun validateImageUriForUpload(ctx: Context, uri: Uri): BitmapFactory.Options {
+    /**
+     * Opens a content/file URI in a single pass using resilient Android fallback strategies:
+     * 1. ContentResolver.openInputStream
+     * 2. ContentResolver.openAssetFileDescriptor -> createInputStream
+     * 3. ContentResolver.openFileDescriptor -> AutoCloseInputStream
+     * 4. Direct file:// path fallback
+     */
+    private fun openUriStreamResilient(ctx: Context, uri: Uri): InputStream? {
         val resolver = ctx.contentResolver
-        val declaredMime = resolver.getType(uri)?.lowercase()?.trim()
-        if (!declaredMime.isNullOrBlank() && declaredMime != "application/octet-stream") {
-            require(declaredMime in SUPPORTED_IMAGE_MIME_TYPES) {
-                "Unsupported image format ($declaredMime). Please select a JPG, PNG, or WebP image."
+        runCatching { resolver.openInputStream(uri) }.getOrNull()?.let { return it }
+        runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }.getOrNull()?.let { return it }
+        runCatching {
+            val pfd = resolver.openFileDescriptor(uri, "r")
+            if (pfd != null) ParcelFileDescriptor.AutoCloseInputStream(pfd) else null
+        }.getOrNull()?.let { return it }
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path
+            if (!path.isNullOrBlank()) {
+                val f = File(path)
+                if (f.exists() && f.canRead()) {
+                    return runCatching { FileInputStream(f) }.getOrNull()
+                }
             }
         }
+        return null
+    }
 
-        // Enforce file size limit (10 MB)
-        var fileSizeBytes = -1L
+    /**
+     * Buffers the selected image URI into a temporary local file in ONE single read pass,
+     * eliminating double-open stream failures on Photo Picker / cloud / document providers
+     * while enforcing the 10 MB size limit.
+     */
+    private fun copyUriToTempFile(ctx: Context, uri: Uri): File {
+        val resolver = ctx.contentResolver
+        val declaredMime = runCatching { resolver.getType(uri)?.lowercase()?.trim() }.getOrNull()
+        if (!declaredMime.isNullOrBlank() &&
+            declaredMime != "application/octet-stream" &&
+            declaredMime != "image/*" &&
+            !declaredMime.startsWith("image/")
+        ) {
+            throw IllegalArgumentException("Unsupported file type ($declaredMime). Please select an image file.")
+        }
+
+        // Fast pre-check when provider reports file size
+        var declaredSize = -1L
         runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
                     if (idx >= 0 && !cursor.isNull(idx)) {
-                        fileSizeBytes = cursor.getLong(idx)
+                        declaredSize = cursor.getLong(idx)
                     }
                 }
             }
         }
-        if (fileSizeBytes <= 0L) {
-            runCatching {
-                resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
-                    if (afd.length > 0L) fileSizeBytes = afd.length
-                }
-            }
-        }
-        if (fileSizeBytes > MAX_IMAGE_UPLOAD_BYTES) {
+        if (declaredSize > MAX_IMAGE_UPLOAD_BYTES) {
             throw IllegalArgumentException("Image exceeds the 10 MB size limit. Please choose a smaller image.")
         }
 
-        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: error("Unable to read selected image.")
-
-        require(boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
-            "Selected file is not a valid image."
-        }
-        val decodedMime = boundsOptions.outMimeType?.lowercase()?.trim()
-        if (!decodedMime.isNullOrBlank()) {
-            require(decodedMime in SUPPORTED_IMAGE_MIME_TYPES) {
-                "Unsupported image format ($decodedMime). Please select a JPG, PNG, or WebP image."
+        val tempFile = File.createTempFile("habitflow_img_import_", ".tmp", ctx.cacheDir)
+        try {
+            val input = openUriStreamResilient(ctx, uri)
+                ?: throw IllegalStateException("Could not open the selected image. Try selecting a photo saved on your device.")
+            var totalBytes = 0L
+            input.use { src ->
+                FileOutputStream(tempFile).use { dst ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_IMAGE_UPLOAD_BYTES) {
+                            throw IllegalArgumentException("Image exceeds the 10 MB size limit. Please choose a smaller image.")
+                        }
+                        dst.write(buffer, 0, read)
+                    }
+                    dst.flush()
+                }
             }
+            if (totalBytes <= 0L) {
+                throw IllegalArgumentException("Selected image file is empty.")
+            }
+            return tempFile
+        } catch (e: Throwable) {
+            runCatching { tempFile.delete() }
+            throw e
         }
-        return boundsOptions
     }
 
-    private fun decodeDownsampledBitmap(ctx: Context, uri: Uri, boundsOptions: BitmapFactory.Options, maxDimension: Int): Bitmap {
+    /**
+     * Decodes and downsamples a buffered local image file safely.
+     * Uses ImageDecoder on API 28+ (native EXIF rotation + JPG/PNG/WebP/HEIC/HEIF/GIF/BMP support)
+     * with BitmapFactory fallback.
+     */
+    internal fun decodeAndResizeImageFile(sourceFile: File, maxDimension: Int): Bitmap {
+        require(sourceFile.exists() && sourceFile.length() > 0L) {
+            "Selected image file could not be read."
+        }
+        require(sourceFile.length() <= MAX_IMAGE_UPLOAD_BYTES) {
+            "Image exceeds the 10 MB size limit. Please choose a smaller image."
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decodedViaImageDecoder = runCatching {
+                val source = ImageDecoder.createSource(sourceFile)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val srcW = info.size.width
+                    val srcH = info.size.height
+                    val maxSide = maxOf(srcW, srcH)
+                    if (maxSide > maxDimension && maxSide > 0) {
+                        val scale = maxDimension.toFloat() / maxSide.toFloat()
+                        val targetW = (srcW * scale).toInt().coerceAtLeast(1)
+                        val targetH = (srcH * scale).toInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    }
+                }
+            }.getOrNull()
+            if (decodedViaImageDecoder != null && decodedViaImageDecoder.width > 0 && decodedViaImageDecoder.height > 0) {
+                return decodedViaImageDecoder
+            }
+        }
+
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOptions)
+        require(boundsOptions.outWidth > 0 && boundsOptions.outHeight > 0) {
+            "Unsupported or corrupted image file. Please choose a JPG, PNG, or WebP photo."
+        }
+
         var sampleSize = 1
         while (
             (boundsOptions.outWidth / sampleSize) > maxDimension ||
@@ -264,10 +360,12 @@ class BackupRecoveryManager(
         ) {
             sampleSize *= 2
         }
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val decoded = ctx.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOptions)
-        } ?: error("Failed to decode selected image.")
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOptions)
+            ?: error("Failed to decode selected image.")
 
         val maxSide = maxOf(decoded.width, decoded.height)
         if (maxSide <= maxDimension) return decoded
@@ -282,32 +380,75 @@ class BackupRecoveryManager(
         return scaled
     }
 
+    private fun decodeUriToDownsampledBitmap(ctx: Context, uri: Uri, maxDimension: Int): Bitmap {
+        // First try single-pass copy to local temp file (works reliably across all ContentProviders & Photo Picker)
+        val tempResult = runCatching {
+            val tempFile = copyUriToTempFile(ctx, uri)
+            try {
+                decodeAndResizeImageFile(tempFile, maxDimension)
+            } finally {
+                runCatching { tempFile.delete() }
+            }
+        }
+        if (tempResult.isSuccess) return tempResult.getOrThrow()
+
+        // Final fallback on API 28+: let ImageDecoder query ContentResolver directly (handles some virtual cloud URIs)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val direct = runCatching {
+                val source = ImageDecoder.createSource(ctx.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val maxSide = maxOf(info.size.width, info.size.height)
+                    if (maxSide > maxDimension && maxSide > 0) {
+                        val scale = maxDimension.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * scale).toInt().coerceAtLeast(1),
+                            (info.size.height * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }
+            if (direct.isSuccess) return direct.getOrThrow()
+        }
+
+        throw tempResult.exceptionOrNull()
+            ?: IllegalStateException("Could not load selected image. Please try another photo.")
+    }
+
     suspend fun importCustomBackgroundImage(uri: Uri): Result<HomeBackgroundConfig> = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = context ?: error("Application context unavailable.")
-            val boundsOptions = validateImageUriForUpload(ctx, uri)
-            val bitmap = decodeDownsampledBitmap(ctx, uri, boundsOptions, MAX_CUSTOM_BG_DIMENSION)
+            val bitmap = decodeUriToDownsampledBitmap(ctx, uri, MAX_CUSTOM_BG_DIMENSION)
 
             val bgDir = File(ctx.filesDir, CUSTOM_BG_DIR_NAME).apply { mkdirs() }
-            bgDir.listFiles()?.forEach { oldFile ->
-                if (oldFile.isFile && oldFile.name.startsWith("custom_home_bg_")) {
-                    runCatching { oldFile.delete() }
-                }
-            }
-
             val targetFile = File(bgDir, "custom_home_bg_${System.currentTimeMillis()}.jpg")
             try {
                 FileOutputStream(targetFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    out.flush()
+                    if (!ok) error("Failed to save background image.")
                 }
             } finally {
                 bitmap.recycle()
             }
 
+            // Clean up older custom backgrounds only after the new file is safely written
+            bgDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.isFile && oldFile.name.startsWith("custom_home_bg_") && oldFile.absolutePath != targetFile.absolutePath) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
             val current = getHomeBackgroundConfig()
-            saveHomeBackgroundConfig(
-                current.copy(customImagePath = targetFile.absolutePath)
-            )
+            val updated = current.copy(customImagePath = targetFile.absolutePath).coerced()
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_BG_PRESET, updated.selectedPreset.id)
+                .putString(KEY_BG_CUSTOM_PATH, updated.customImagePath ?: "")
+                .putFloat(KEY_BG_OPACITY, updated.imageOpacity)
+                .putFloat(KEY_BG_GRADIENT, updated.gradientIntensity)
+                .commit()
+            updated
         }
     }
 
@@ -340,11 +481,21 @@ class BackupRecoveryManager(
         val ctx = context ?: return AppLogoConfig.Default
         return try {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val preset = BuiltInLogo.fromId(prefs.getString(KEY_LOGO_PRESET, BuiltInLogo.HEARTBEAT.id))
+            val rawPreset = prefs.getString(KEY_LOGO_PRESET, null)
+            val preset = BuiltInLogo.fromId(rawPreset)
+            val storedIconId = prefs.getString(KEY_LOGO_ICON_ID, null)
+            val resolvedIconId = if (!storedIconId.isNullOrBlank()) {
+                AppLogoConfig.normalizeIconId(storedIconId)
+            } else if (!rawPreset.isNullOrBlank()) {
+                AppLogoConfig.normalizeIconId(rawPreset)
+            } else {
+                AppLogoConfig.DEFAULT_ICON_ID
+            }
             val rawCustomPath = prefs.getString(KEY_LOGO_CUSTOM_PATH, null)?.takeIf { it.isNotBlank() }
             val validCustomPath = rawCustomPath?.takeIf { File(it).exists() }
             AppLogoConfig(
                 selectedPreset = preset,
+                selectedIconId = resolvedIconId,
                 customImagePath = validCustomPath
             )
         } catch (_: Exception) {
@@ -353,43 +504,57 @@ class BackupRecoveryManager(
     }
 
     fun saveAppLogoConfig(config: AppLogoConfig): AppLogoConfig {
-        val ctx = context ?: return config
+        val normalizedId = AppLogoConfig.normalizeIconId(config.selectedIconId)
+        val normalized = config.copy(
+            selectedPreset = BuiltInLogo.fromId(normalizedId),
+            selectedIconId = normalizedId
+        )
+        val ctx = context ?: return normalized
         try {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs.edit()
-                .putString(KEY_LOGO_PRESET, config.selectedPreset.id)
-                .putString(KEY_LOGO_CUSTOM_PATH, config.customImagePath ?: "")
+                .putString(KEY_LOGO_PRESET, normalized.selectedPreset.id)
+                .putString(KEY_LOGO_ICON_ID, normalized.selectedIconId)
+                .putString(KEY_LOGO_CUSTOM_PATH, normalized.customImagePath ?: "")
                 .apply()
         } catch (_: Exception) {
         }
-        return config
+        return normalized
     }
 
     suspend fun importCustomLogoImage(uri: Uri): Result<AppLogoConfig> = withContext(Dispatchers.IO) {
         runCatching {
             val ctx = context ?: error("Application context unavailable.")
-            val boundsOptions = validateImageUriForUpload(ctx, uri)
-            val bitmap = decodeDownsampledBitmap(ctx, uri, boundsOptions, MAX_CUSTOM_LOGO_DIMENSION)
+            val bitmap = decodeUriToDownsampledBitmap(ctx, uri, MAX_CUSTOM_LOGO_DIMENSION)
 
             val logoDir = File(ctx.filesDir, CUSTOM_LOGO_DIR_NAME).apply { mkdirs() }
-            logoDir.listFiles()?.forEach { oldFile ->
-                if (oldFile.isFile && oldFile.name.startsWith("custom_app_logo_")) {
-                    runCatching { oldFile.delete() }
-                }
-            }
-
             // Use lossless PNG so transparent logos retain crisp alpha channels
             val targetFile = File(logoDir, "custom_app_logo_${System.currentTimeMillis()}.png")
             try {
                 FileOutputStream(targetFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    val ok = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    out.flush()
+                    if (!ok) error("Failed to save logo image.")
                 }
             } finally {
                 bitmap.recycle()
             }
 
+            logoDir.listFiles()?.forEach { oldFile ->
+                if (oldFile.isFile && oldFile.name.startsWith("custom_app_logo_") && oldFile.absolutePath != targetFile.absolutePath) {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
             val current = getAppLogoConfig()
-            saveAppLogoConfig(current.copy(customImagePath = targetFile.absolutePath))
+            val updated = current.copy(customImagePath = targetFile.absolutePath)
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_LOGO_PRESET, updated.selectedPreset.id)
+                .putString(KEY_LOGO_ICON_ID, updated.selectedIconId)
+                .putString(KEY_LOGO_CUSTOM_PATH, updated.customImagePath ?: "")
+                .commit()
+            updated
         }
     }
 
@@ -431,6 +596,34 @@ class BackupRecoveryManager(
         }
     }
 
+    fun getStreakThresholdPercent(): Int {
+        val ctx = context ?: return UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
+        return try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getInt(KEY_STREAK_THRESHOLD_PERCENT, UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT)
+                .coerceIn(
+                    UserProfileEntity.MIN_STREAK_THRESHOLD_PERCENT,
+                    UserProfileEntity.MAX_STREAK_THRESHOLD_PERCENT
+                )
+        } catch (_: Exception) {
+            UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
+        }
+    }
+
+    fun setStreakThresholdPercent(percent: Int): Int {
+        val safe = percent.coerceIn(
+            UserProfileEntity.MIN_STREAK_THRESHOLD_PERCENT,
+            UserProfileEntity.MAX_STREAK_THRESHOLD_PERCENT
+        )
+        val ctx = context ?: return safe
+        try {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putInt(KEY_STREAK_THRESHOLD_PERCENT, safe).apply()
+        } catch (_: Exception) {
+        }
+        return safe
+    }
+
     fun hasPromptedHeartsChoice(): Boolean {
         val ctx = context ?: return true
         return try {
@@ -465,6 +658,7 @@ class BackupRecoveryManager(
             val homeBg = getHomeBackgroundConfig()
             val appLogo = getAppLogoConfig()
             val heartsEnabled = isHeartsEnabled()
+            val streakThresholdPercent = getStreakThresholdPercent()
 
             val root = JSONObject()
             root.put("version", 4)
@@ -494,7 +688,9 @@ class BackupRecoveryManager(
                 put("homeBgOpacity", homeBg.imageOpacity.toDouble())
                 put("homeBgGradientIntensity", homeBg.gradientIntensity.toDouble())
                 put("appLogoPreset", appLogo.selectedPreset.id)
+                put("appLogoIconId", appLogo.resolvedIconId())
                 put("heartsEnabled", heartsEnabled)
+                put("streakThresholdPercent", streakThresholdPercent)
                 put("morningReminderEnabled", profile.morningReminderEnabled)
                 put("morningReminderTime", profile.morningReminderTime)
                 put("customMorningMessage", profile.customMorningMessage.take(HabitRepository.MAX_SUBTITLE_LENGTH))
@@ -614,13 +810,30 @@ class BackupRecoveryManager(
             if (!importedAppearance.isNullOrBlank()) {
                 setAppearanceMode(AppearanceMode.fromId(importedAppearance))
             }
+            val importedLogoIconId = settingsObj?.optString("appLogoIconId", "")
             val importedLogoPreset = settingsObj?.optString("appLogoPreset", "")
-            if (!importedLogoPreset.isNullOrBlank()) {
+            if (!importedLogoIconId.isNullOrBlank() || !importedLogoPreset.isNullOrBlank()) {
+                val resolvedId = AppLogoConfig.normalizeIconId(
+                    importedLogoIconId?.takeIf { it.isNotBlank() } ?: importedLogoPreset
+                )
                 val currentLogo = getAppLogoConfig()
-                saveAppLogoConfig(currentLogo.copy(selectedPreset = BuiltInLogo.fromId(importedLogoPreset)))
+                saveAppLogoConfig(
+                    currentLogo.copy(
+                        selectedPreset = BuiltInLogo.fromId(resolvedId),
+                        selectedIconId = resolvedId
+                    )
+                )
             }
             if (settingsObj != null && settingsObj.has("heartsEnabled")) {
                 setHeartsEnabled(settingsObj.optBoolean("heartsEnabled", false))
+            }
+            if (settingsObj != null && settingsObj.has("streakThresholdPercent")) {
+                setStreakThresholdPercent(
+                    settingsObj.optInt(
+                        "streakThresholdPercent",
+                        UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
+                    )
+                )
             }
             if (settingsObj != null && (settingsObj.has("homeBgPreset") || settingsObj.has("homeBgOpacity") || settingsObj.has("homeBgGradientIntensity"))) {
                 val currentBg = getHomeBackgroundConfig()

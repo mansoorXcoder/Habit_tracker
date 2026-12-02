@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -43,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,25 +88,49 @@ fun resolveBuiltInBackgroundRes(preset: BuiltInBackground): Int? = when (preset)
     BuiltInBackground.NONE -> null
 }
 
+private object CustomBackgroundBitmapCache {
+    private val cache = LruCache<String, ImageBitmap>(4)
+
+    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun put(key: String, bitmap: ImageBitmap) {
+        synchronized(cache) { cache.put(key, bitmap) }
+    }
+}
+
 /**
- * Decodes a custom uploaded background image from internal app storage off the main thread.
+ * Decodes a custom uploaded background image from internal app storage off the main thread
+ * and caches it in memory keyed by path + lastModified so tab switches never re-read from disk.
  */
 @Composable
 fun rememberCustomBackgroundBitmap(customImagePath: String?): ImageBitmap? {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = customImagePath) {
-        value = if (customImagePath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val file = File(customImagePath)
-                    if (file.exists()) {
-                        BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-                    } else {
-                        null
+    val fileStamp = remember(customImagePath) {
+        if (customImagePath.isNullOrBlank()) null
+        else runCatching { File(customImagePath).lastModified() }.getOrDefault(0L)
+    }
+    val cacheKey = if (customImagePath.isNullOrBlank()) null else "$customImagePath:$fileStamp"
+    val cachedInitial = remember(cacheKey) { cacheKey?.let { CustomBackgroundBitmapCache.get(it) } }
+
+    val bitmap by produceState<ImageBitmap?>(initialValue = cachedInitial, key1 = cacheKey) {
+        if (cacheKey == null || customImagePath.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        CustomBackgroundBitmapCache.get(cacheKey)?.let {
+            value = it
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                val file = File(customImagePath)
+                if (file.exists()) {
+                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()?.also { decoded ->
+                        CustomBackgroundBitmapCache.put(cacheKey, decoded)
                     }
-                }.getOrNull()
-            }
+                } else {
+                    null
+                }
+            }.getOrNull()
         }
     }
     return bitmap
@@ -381,7 +407,7 @@ fun HomeBackgroundCustomizationSection(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Upload a photo from your device (JPG, PNG, or WebP · max 10 MB)",
+                    text = "Upload a photo from your device (JPG, PNG, WebP, or HEIC · max 10 MB)",
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = MonoGrayMedium

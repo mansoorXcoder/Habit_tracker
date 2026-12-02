@@ -72,7 +72,9 @@ fun ProgressScreen(
     onNavigateToToday: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val monthYearDisplay = SimpleDateFormat("MMMM yyyy", Locale.US).format(Date())
+    val monthYearDisplay = progressStats.currentMonthTitle.ifBlank {
+        androidx.compose.runtime.remember { SimpleDateFormat("MMMM yyyy", Locale.US).format(Date()) }
+    }
     val activeFilterStats = progressStats.getStatsForFilter(selectedFilter)
 
     BoxWithConstraints(
@@ -164,7 +166,7 @@ fun ProgressScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = "Daily Streak (≥70%)",
+                                        text = "Daily Streak (≥${progressStats.streakThresholdPercent}%)",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MonoGrayMedium

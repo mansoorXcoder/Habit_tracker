@@ -61,6 +61,9 @@ class AppLogger(
     }
 
     private val lock = Any()
+    private val diskWriterExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "habitflow-log-writer").apply { isDaemon = true }
+    }
 
     private val _logsEnabled = MutableStateFlow(loadLogsEnabled())
     val logsEnabled: StateFlow<Boolean> = _logsEnabled.asStateFlow()
@@ -156,10 +159,20 @@ class AppLogger(
             message = sanitizedMsg
         )
 
+        val snapshotToWrite: List<AppLogEntry>
         synchronized(lock) {
             val updated = (_entries.value + entry).takeLast(MAX_STORED_ENTRIES)
             _entries.value = updated
-            writeEntriesToDisk(updated)
+            snapshotToWrite = updated
+        }
+        if (customLogsDir != null) {
+            writeEntriesToDisk(snapshotToWrite)
+        } else {
+            diskWriterExecutor.execute {
+                synchronized(lock) {
+                    writeEntriesToDisk(snapshotToWrite)
+                }
+            }
         }
     }
 

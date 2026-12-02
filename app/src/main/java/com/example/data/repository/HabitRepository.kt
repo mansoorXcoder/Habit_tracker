@@ -24,12 +24,16 @@ import com.example.data.model.UserProfileEntity
 import com.example.data.model.isValidIsoDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,6 +74,17 @@ class HabitRepository(
     }
 
     val backupManager = BackupRecoveryManager(habitDao, context)
+
+    @Volatile
+    private var mirrorBackupJob: Job? = null
+
+    private fun scheduleAsyncMirrorBackup() {
+        mirrorBackupJob?.cancel()
+        mirrorBackupJob = scope.launch(Dispatchers.IO) {
+            delay(500L)
+            runCatching { backupManager.createSnapshotJson() }
+        }
+    }
 
     private val _isInitialLoadComplete = MutableStateFlow(!autoInit)
     val isInitialLoadComplete: StateFlow<Boolean> = _isInitialLoadComplete.asStateFlow()
@@ -147,41 +162,65 @@ class HabitRepository(
                         todayLogStatus = dateLog?.logStatus ?: if (isDone) HabitLogType.STATUS_DONE else ""
                     )
                 }
-        }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
     }
 
     fun getTodayHabits(): Flow<List<HabitWithLog>> = getHabitsForDate(getTodayDateString())
 
     fun getProgressStats(
         heartsEnabledFlow: Flow<Boolean> = flowOf(true),
-        referenceDate: Date = Date()
-    ): Flow<ProgressStats> {
-        return combine(
-            habitDao.getAllHabits(),
-            habitDao.getAllLogs(),
-            habitDao.getUserProfile(),
-            heartsEnabledFlow
-        ) { habits, allLogs, profile, heartsEnabled ->
-            val effectiveProfile = profile ?: UserProfileEntity()
-            calculateDynamicProgressStats(habits, allLogs, effectiveProfile, referenceDate, heartsEnabled)
-        }
-    }
-
-    fun getProgressStatsForDateFlow(
-        heartsEnabledFlow: Flow<Boolean> = flowOf(true),
-        currentDateStrFlow: Flow<String>
+        referenceDate: Date = Date(),
+        streakThresholdFlow: Flow<Int> = flowOf(UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT)
     ): Flow<ProgressStats> {
         return combine(
             habitDao.getAllHabits(),
             habitDao.getAllLogs(),
             habitDao.getUserProfile(),
             heartsEnabledFlow,
-            currentDateStrFlow
-        ) { habits, allLogs, profile, heartsEnabled, dateStr ->
+            streakThresholdFlow
+        ) { habits, allLogs, profile, heartsEnabled, streakThreshold ->
             val effectiveProfile = profile ?: UserProfileEntity()
-            val refDate = HabitLifecycle.parseDateToCalendar(dateStr)?.time ?: Date()
-            calculateDynamicProgressStats(habits, allLogs, effectiveProfile, refDate, heartsEnabled)
+            calculateDynamicProgressStats(
+                habits = habits,
+                allLogs = allLogs,
+                profile = effectiveProfile,
+                referenceDate = referenceDate,
+                heartsEnabled = heartsEnabled,
+                streakThresholdPercent = streakThreshold
+            )
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
+    }
+
+    fun getProgressStatsForDateFlow(
+        heartsEnabledFlow: Flow<Boolean> = flowOf(true),
+        currentDateStrFlow: Flow<String>,
+        streakThresholdFlow: Flow<Int> = flowOf(UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT)
+    ): Flow<ProgressStats> {
+        val baseDataFlow = combine(
+            habitDao.getAllHabits(),
+            habitDao.getAllLogs(),
+            habitDao.getUserProfile()
+        ) { habits, allLogs, profile ->
+            Triple(habits, allLogs, profile ?: UserProfileEntity())
         }
+        val settingsFlow = combine(
+            heartsEnabledFlow,
+            currentDateStrFlow,
+            streakThresholdFlow
+        ) { heartsEnabled, dateStr, streakThreshold ->
+            Triple(heartsEnabled, dateStr, streakThreshold)
+        }
+        return combine(baseDataFlow, settingsFlow) { (habits, allLogs, effectiveProfile), (heartsEnabled, dateStr, streakThreshold) ->
+            val refDate = HabitLifecycle.parseDateToCalendar(dateStr)?.time ?: Date()
+            calculateDynamicProgressStats(
+                habits = habits,
+                allLogs = allLogs,
+                profile = effectiveProfile,
+                referenceDate = refDate,
+                heartsEnabled = heartsEnabled,
+                streakThresholdPercent = streakThreshold
+            )
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
     }
 
     fun isHabitScheduledOnDate(
@@ -206,13 +245,121 @@ class HabitRepository(
         return HabitLifecycle.calculateSingleHabitStreaks(habit, logs, targetDateStr).first
     }
 
+    private class PreparedHabitEval(
+        val habit: HabitEntity,
+        val effectiveStart: String,
+        val inactiveRanges: List<HabitInactiveRange>,
+        val scheduleVersions: List<HabitScheduleVersion>
+    ) {
+        fun isScheduledOn(dateStr: String, dayOfWeek: Int): Boolean {
+            if (dateStr < effectiveStart) return false
+            if (habit.isArchived && isValidIsoDate(habit.archivedAtDate) && dateStr >= habit.archivedAtDate) {
+                return false
+            }
+            if (habit.isDeleted && isValidIsoDate(habit.deletedAtDate) && dateStr >= habit.deletedAtDate) {
+                return false
+            }
+            if (inactiveRanges.any { it.contains(dateStr) }) return false
+
+            val freq = resolveFrequency(dateStr)
+            return HabitLifecycle.isFrequencyScheduledOnDayOfWeek(freq, dayOfWeek)
+        }
+
+        private fun resolveFrequency(dateStr: String): String {
+            if (scheduleVersions.isEmpty()) return habit.frequency
+            var chosen = scheduleVersions.first()
+            for (v in scheduleVersions) {
+                if (v.effectiveFromDate <= dateStr) {
+                    chosen = v
+                } else {
+                    break
+                }
+            }
+            return chosen.frequency
+        }
+    }
+
+    private data class DailyEvalSummary(
+        val scheduledCount: Int,
+        val completedCount: Int,
+        val explicitMissedCount: Int
+    )
+
+    private class DailyEvalCache(
+        habits: List<HabitEntity>,
+        private val logsByDate: Map<String, List<HabitLogEntity>>,
+        earliestLogByHabit: Map<Long, String>
+    ) {
+        private val preparedHabits: List<PreparedHabitEval> = habits.map { h ->
+            val resolvedStart = HabitLifecycle.resolveEffectiveStartDate(h)
+            val earliestLog = earliestLogByHabit[h.id]
+            val effectiveStart = if (earliestLog != null && isValidIsoDate(earliestLog) && earliestLog < resolvedStart) {
+                earliestLog
+            } else {
+                resolvedStart
+            }
+            PreparedHabitEval(
+                habit = h,
+                effectiveStart = effectiveStart,
+                inactiveRanges = HabitLifecycle.parseInactiveRanges(h.inactiveRanges),
+                scheduleVersions = HabitLifecycle.parseScheduleHistory(h.scheduleHistory)
+            )
+        }
+        private val cache = HashMap<String, DailyEvalSummary>(256)
+
+        fun evaluate(dateStr: String, dayOfWeek: Int): DailyEvalSummary {
+            cache[dateStr]?.let { return it }
+            var scheduledCount = 0
+            val scheduledIds = HashSet<Long>(preparedHabits.size * 2 + 1)
+            for (ph in preparedHabits) {
+                if (ph.isScheduledOn(dateStr, dayOfWeek)) {
+                    scheduledCount++
+                    scheduledIds.add(ph.habit.id)
+                }
+            }
+            if (scheduledCount == 0) {
+                val empty = DailyEvalSummary(0, 0, 0)
+                cache[dateStr] = empty
+                return empty
+            }
+            val dayLogs = logsByDate[dateStr]
+            var completedCount = 0
+            var explicitMissedCount = 0
+            if (!dayLogs.isNullOrEmpty()) {
+                val completedIds = HashSet<Long>(dayLogs.size * 2 + 1)
+                val missedIds = HashSet<Long>(dayLogs.size * 2 + 1)
+                for (log in dayLogs) {
+                    if (log.habitId in scheduledIds) {
+                        if (log.completed) {
+                            completedIds.add(log.habitId)
+                        } else if (log.isExplicitlyMissed) {
+                            missedIds.add(log.habitId)
+                        }
+                    }
+                }
+                completedCount = completedIds.size
+                for (id in missedIds) {
+                    if (id !in completedIds) explicitMissedCount++
+                }
+            }
+            val summary = DailyEvalSummary(scheduledCount, completedCount, explicitMissedCount)
+            cache[dateStr] = summary
+            return summary
+        }
+    }
+
     fun calculateDynamicProgressStats(
         habits: List<HabitEntity>,
         allLogs: List<HabitLogEntity>,
         profile: UserProfileEntity = UserProfileEntity(),
         referenceDate: Date = Date(),
-        heartsEnabled: Boolean = true
+        heartsEnabled: Boolean = true,
+        streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
     ): ProgressStats {
+        val safeThreshold = streakThresholdPercent.coerceIn(
+            UserProfileEntity.MIN_STREAK_THRESHOLD_PERCENT,
+            UserProfileEntity.MAX_STREAK_THRESHOLD_PERCENT
+        )
         val df = newDateFormat()
         val dayFormat = newDayOfWeekFormat()
         val shortFormat = newShortDateFormat()
@@ -221,58 +368,80 @@ class HabitRepository(
         val todayCal = normalizeCalendar(referenceDate)
         val todayStr = df.format(todayCal.time)
 
-        val validHabitIds = habits.map { it.id }.toSet()
+        val validHabitIds = habits.mapTo(HashSet(habits.size * 2 + 1)) { it.id }
         // Deduplicate logs by (habitId, dateString) keeping the most recent update, and exclude future-dated logs
-        val deduplicatedLogs = allLogs
-            .filter { it.habitId in validHabitIds && isValidIsoDate(it.dateString) && it.dateString <= todayStr }
-            .groupBy { it.habitId to it.dateString }
-            .values
-            .map { group -> group.maxByOrNull { it.completedAt } ?: group.last() }
+        val dedupMap = HashMap<Pair<Long, String>, HabitLogEntity>(allLogs.size * 2 + 1)
+        for (log in allLogs) {
+            if (log.habitId in validHabitIds && isValidIsoDate(log.dateString) && log.dateString <= todayStr) {
+                val key = log.habitId to log.dateString
+                val existing = dedupMap[key]
+                if (existing == null || log.completedAt >= existing.completedAt) {
+                    dedupMap[key] = log
+                }
+            }
+        }
+        val deduplicatedLogs = dedupMap.values.toList()
 
         val completedLogs = deduplicatedLogs.filter { it.completed }
         val logsByDate = deduplicatedLogs.groupBy { it.dateString }
-        val earliestLogByHabit = completedLogs
-            .groupBy { it.habitId }
-            .mapValues { entry -> entry.value.minOf { it.dateString } }
+        val earliestLogByHabit = HashMap<Long, String>()
+        for (log in completedLogs) {
+            val prev = earliestLogByHabit[log.habitId]
+            if (prev == null || log.dateString < prev) {
+                earliestLogByHabit[log.habitId] = log.dateString
+            }
+        }
+
+        val dailyEvalCache = DailyEvalCache(habits, logsByDate, earliestLogByHabit)
 
         val activeHabits = habits.filter { it.isActiveNow() }
-        val activeLoggedDates = completedLogs.map { it.dateString }.distinct().sorted()
+        val activeLoggedDates = completedLogs.mapTo(HashSet()) { it.dateString }
         val hasSufficientHistory = completedLogs.isNotEmpty()
         val isNewUser = activeLoggedDates.size < 7
 
         // Streak & Recovery Lives Evaluation
-        val streakEval = evaluateStreaksAndLives(
+        val streakEval = evaluateStreaksAndLivesInternal(
             habits = habits,
             logsByDate = logsByDate,
-            earliestLogByHabit = earliestLogByHabit,
-            existingRewardedMilestones = profile.getRewardedMilestones(),
+            dailyEvalCache = dailyEvalCache,
             todayStr = todayStr,
             heartsEnabled = heartsEnabled,
-            maxLivesCount = profile.maxLivesCount
+            maxLivesCount = profile.maxLivesCount,
+            streakThresholdPercent = safeThreshold
         )
 
-        // Persist exact reconciled milestones and lives asynchronously when Hearts system is active
+        // Persist exact reconciled milestones and lives asynchronously only when persisted state truly differs
+        val reconciledMilestonesCsv = streakEval.allRewardedMilestones.sorted().joinToString(",")
+        val reconciledConsumedCsv = streakEval.consumedLifeDates.sorted().joinToString(",")
+        val targetLives = streakEval.livesRemaining.coerceIn(
+            0,
+            profile.maxLivesCount.coerceAtLeast(UserProfileEntity.MAX_LIVES_COUNT)
+        )
         if (heartsEnabled && (
-                streakEval.allRewardedMilestones != profile.getRewardedMilestones() ||
-                    streakEval.livesRemaining != profile.livesCount ||
-                    streakEval.consumedLifeDates != profile.getConsumedLifeDates()
+                reconciledMilestonesCsv != profile.rewardedMilestonesCsv ||
+                    targetLives != profile.livesCount ||
+                    reconciledConsumedCsv != profile.consumedLifeDatesCsv
                 )
         ) {
-            scope.launch {
+            scope.launch(Dispatchers.IO) {
                 val latestProfile = habitDao.getUserProfileSync() ?: profile
-                val reconciledMilestones = streakEval.allRewardedMilestones
                 val updatedLives = streakEval.livesRemaining.coerceIn(
                     0,
                     latestProfile.maxLivesCount.coerceAtLeast(UserProfileEntity.MAX_LIVES_COUNT)
                 )
-                habitDao.insertOrUpdateUserProfile(
-                    latestProfile.copy(
-                        livesCount = updatedLives,
-                        rewardedMilestonesCsv = reconciledMilestones.sorted().joinToString(","),
-                        consumedLifeDatesCsv = streakEval.consumedLifeDates.sorted().joinToString(","),
-                        updatedAt = System.currentTimeMillis()
+                if (latestProfile.livesCount != updatedLives ||
+                    latestProfile.rewardedMilestonesCsv != reconciledMilestonesCsv ||
+                    latestProfile.consumedLifeDatesCsv != reconciledConsumedCsv
+                ) {
+                    habitDao.insertOrUpdateUserProfile(
+                        latestProfile.copy(
+                            livesCount = updatedLives,
+                            rewardedMilestonesCsv = reconciledMilestonesCsv,
+                            consumedLifeDatesCsv = reconciledConsumedCsv,
+                            updatedAt = System.currentTimeMillis()
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -318,6 +487,7 @@ class HabitRepository(
                 totalScheduled = 0,
                 currentStreakDays = 0,
                 bestStreakDays = 0,
+                streakThresholdPercent = safeThreshold,
                 perfectDaysCount = 0,
                 perfectStreakDays = 0,
                 livesCount = profile.livesCount.coerceIn(0, profile.maxLivesCount.coerceAtLeast(UserProfileEntity.MAX_LIVES_COUNT)),
@@ -329,10 +499,10 @@ class HabitRepository(
                 isHabitLimitUnlocked = isHabitLimitUnlocked,
                 maxHabitsAllowed = maxHabitsAllowed,
                 activeHabitCount = 0,
-                weeklyProgress = buildWeeklyDays(habits, logsByDate, earliestLogByHabit, todayCal, df, dayFormat),
+                weeklyProgress = buildWeeklyDays(dailyEvalCache, todayCal, df, dayFormat),
                 trendPoints = emptyList(),
-                heatmapGrid = buildFullHeatmapGrid(habits, logsByDate, earliestLogByHabit, todayCal, df),
-                currentMonthHeatmap = buildCurrentMonthHeatmap(habits, logsByDate, earliestLogByHabit, todayCal, df),
+                heatmapGrid = buildFullHeatmapGrid(dailyEvalCache, todayCal, df, safeThreshold),
+                currentMonthHeatmap = buildCurrentMonthHeatmap(dailyEvalCache, todayCal, df, safeThreshold),
                 currentMonthTitle = monthYearFormat.format(todayCal.time),
                 weeklyCompletionStats = emptyWeekly,
                 monthlyCompletionStats = emptyMonthly,
@@ -342,41 +512,38 @@ class HabitRepository(
         }
 
         // 1. Weekly Progress Bar Data (Current Week Mon..Sun)
-        val weeklyList = buildWeeklyDays(habits, logsByDate, earliestLogByHabit, todayCal, df, dayFormat)
+        val weeklyList = buildWeeklyDays(dailyEvalCache, todayCal, df, dayFormat)
 
         // 2. Line Chart Trend Points (Past 14 days up to today)
-        val trendPoints = buildTrendPoints(habits, logsByDate, earliestLogByHabit, todayCal, df, shortFormat)
+        val trendPoints = buildTrendPoints(dailyEvalCache, todayCal, df, shortFormat, safeThreshold)
 
         // 3. Full GitHub-style Heatmap Grid & Current Month Calendar Heatmap
-        val heatmapGrid = buildFullHeatmapGrid(habits, logsByDate, earliestLogByHabit, todayCal, df)
-        val currentMonthHeatmap = buildCurrentMonthHeatmap(habits, logsByDate, earliestLogByHabit, todayCal, df)
+        val heatmapGrid = buildFullHeatmapGrid(dailyEvalCache, todayCal, df, safeThreshold)
+        val currentMonthHeatmap = buildCurrentMonthHeatmap(dailyEvalCache, todayCal, df, safeThreshold)
 
         // 4. Filtered Completion Rate Stats (Weekly, Monthly, Yearly)
-        val weeklyStats = calculateCompletionStatsForFilter(
+        val weeklyStats = calculateCompletionStatsForFilterInternal(
             filter = CompletionRateFilter.WEEKLY,
-            habits = habits,
-            logsByDate = logsByDate,
-            earliestLogByHabit = earliestLogByHabit,
+            hasHabits = true,
+            dailyEvalCache = dailyEvalCache,
             referenceDate = todayCal.time
         )
-        val monthlyStats = calculateCompletionStatsForFilter(
+        val monthlyStats = calculateCompletionStatsForFilterInternal(
             filter = CompletionRateFilter.MONTHLY,
-            habits = habits,
-            logsByDate = logsByDate,
-            earliestLogByHabit = earliestLogByHabit,
+            hasHabits = true,
+            dailyEvalCache = dailyEvalCache,
             referenceDate = todayCal.time
         )
-        val yearlyStats = calculateCompletionStatsForFilter(
+        val yearlyStats = calculateCompletionStatsForFilterInternal(
             filter = CompletionRateFilter.YEARLY,
-            habits = habits,
-            logsByDate = logsByDate,
-            earliestLogByHabit = earliestLogByHabit,
+            hasHabits = true,
+            dailyEvalCache = dailyEvalCache,
             referenceDate = todayCal.time
         )
 
         // 5. Category breakdown (includes historical completions for archived/deleted habits)
         val categoryStats = habits.groupBy { it.category }.mapNotNull { (catName, catHabits) ->
-            val catIds = catHabits.map { it.id }.toSet()
+            val catIds = catHabits.mapTo(HashSet()) { it.id }
             val activeInCat = catHabits.count { it.isActiveNow() }
             val completedInCat = completedLogs.count { it.habitId in catIds }
             if (activeInCat == 0 && completedInCat == 0) {
@@ -400,6 +567,7 @@ class HabitRepository(
             totalScheduled = monthlyStats.totalScheduledCount,
             currentStreakDays = streakEval.currentStreakDays,
             bestStreakDays = streakEval.bestStreakDays,
+            streakThresholdPercent = safeThreshold,
             perfectDaysCount = streakEval.perfectDaysCount,
             perfectStreakDays = streakEval.perfectStreakDays,
             livesCount = streakEval.livesRemaining,
@@ -483,12 +651,40 @@ class HabitRepository(
         existingRewardedMilestones: Set<String>,
         todayStr: String,
         heartsEnabled: Boolean = true,
-        maxLivesCount: Int = UserProfileEntity.MAX_LIVES_COUNT
+        maxLivesCount: Int = UserProfileEntity.MAX_LIVES_COUNT,
+        streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
+    ): StreakEvaluationResult {
+        val dailyEvalCache = DailyEvalCache(habits, logsByDate, earliestLogByHabit)
+        return evaluateStreaksAndLivesInternal(
+            habits = habits,
+            logsByDate = logsByDate,
+            dailyEvalCache = dailyEvalCache,
+            todayStr = todayStr,
+            heartsEnabled = heartsEnabled,
+            maxLivesCount = maxLivesCount,
+            streakThresholdPercent = streakThresholdPercent
+        )
+    }
+
+    private fun evaluateStreaksAndLivesInternal(
+        habits: List<HabitEntity>,
+        logsByDate: Map<String, List<HabitLogEntity>>,
+        dailyEvalCache: DailyEvalCache,
+        todayStr: String,
+        heartsEnabled: Boolean = true,
+        maxLivesCount: Int = UserProfileEntity.MAX_LIVES_COUNT,
+        streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
     ): StreakEvaluationResult {
         val df = newDateFormat()
+        val safeThreshold = streakThresholdPercent.coerceIn(
+            UserProfileEntity.MIN_STREAK_THRESHOLD_PERCENT,
+            UserProfileEntity.MAX_STREAK_THRESHOLD_PERCENT
+        )
         val effectiveMaxLives = maxLivesCount.coerceAtLeast(UserProfileEntity.MAX_LIVES_COUNT)
-        // Compute milestones deterministically from valid history up to todayStr (revokes unearned reward on undo & prevents duplicates)
+        // Compute milestones deterministically from valid history up to todayStr
+        // and enforce strict same-day reward deduplication via rewardedDates.
         val rewardedMilestones = mutableSetOf<String>()
+        val rewardedDates = mutableSetOf<String>()
         val consumedDates = mutableSetOf<String>()
 
         if (habits.isEmpty()) {
@@ -510,6 +706,7 @@ class HabitRepository(
             .keys
             .sorted()
 
+        // If threshold is 0% and user has habits with no logs yet, still avoid inventing phantom streaks before any activity
         if (completedDates.isEmpty()) {
             return StreakEvaluationResult(
                 currentStreakDays = 0,
@@ -538,20 +735,19 @@ class HabitRepository(
         val cursor = startCal.clone() as Calendar
         while (!cursor.after(endCal)) {
             val dStr = df.format(cursor.time)
-            val scheduledHabits = getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-            val scheduledCount = scheduledHabits.size
+            val eval = dailyEvalCache.evaluate(dStr, cursor.get(Calendar.DAY_OF_WEEK))
+            val scheduledCount = eval.scheduledCount
 
             // Days with 0 scheduled habits neither break nor increment streaks and consume no lives
             if (scheduledCount > 0) {
-                val scheduledIds = scheduledHabits.map { it.id }.toSet()
-                val completedCount = logsByDate[dStr]
-                    ?.filter { it.completed && it.habitId in scheduledIds }
-                    ?.map { it.habitId }
-                    ?.distinct()
-                    ?.size ?: 0
+                val completedCount = eval.completedCount
 
-                // Exact integer check avoids float inaccuracy at exact 70% boundary (e.g., 7/10 -> 700 >= 700)
-                val meetsStreakThreshold = completedCount * 100 >= scheduledCount * 70
+                // Exact integer check avoids float inaccuracy at threshold boundaries (e.g., 7/10 -> 700 >= 700)
+                val meetsStreakThreshold = if (safeThreshold == 0) {
+                    true
+                } else {
+                    completedCount * 100 >= scheduledCount * safeThreshold
+                }
                 val isPerfectDay = completedCount >= scheduledCount
 
                 if (isPerfectDay) {
@@ -573,9 +769,10 @@ class HabitRepository(
 
                     if (heartsEnabled &&
                         consecutiveUnassisted > 0 &&
-                        consecutiveUnassisted % UserProfileEntity.STREAK_DAYS_FOR_LIFE_REWARD == 0
+                        consecutiveUnassisted % UserProfileEntity.STREAK_DAYS_FOR_LIFE_REWARD == 0 &&
+                        rewardedDates.add(dStr)
                     ) {
-                        val milestoneKey = "period_${streakBlockStart}_m${consecutiveUnassisted}"
+                        val milestoneKey = "period_${streakBlockStart}_m${consecutiveUnassisted}_$dStr"
                         rewardedMilestones.add(milestoneKey)
                     }
                 } else if (dStr < todayStr) {
@@ -636,6 +833,21 @@ class HabitRepository(
         earliestLogByHabit: Map<Long, String>,
         referenceDate: Date = Date()
     ): CompletionRateStats {
+        val dailyEvalCache = DailyEvalCache(habits, logsByDate, earliestLogByHabit)
+        return calculateCompletionStatsForFilterInternal(
+            filter = filter,
+            hasHabits = habits.isNotEmpty(),
+            dailyEvalCache = dailyEvalCache,
+            referenceDate = referenceDate
+        )
+    }
+
+    private fun calculateCompletionStatsForFilterInternal(
+        filter: CompletionRateFilter,
+        hasHabits: Boolean,
+        dailyEvalCache: DailyEvalCache,
+        referenceDate: Date = Date()
+    ): CompletionRateStats {
         val df = newDateFormat()
         val shortFormat = newShortDateFormat()
         val monthYearFormat = newMonthYearFormat()
@@ -661,7 +873,7 @@ class HabitRepository(
             }
         }
 
-        if (habits.isEmpty()) {
+        if (!hasHabits) {
             return CompletionRateStats(
                 filter = filter,
                 doneCount = 0,
@@ -683,26 +895,20 @@ class HabitRepository(
         // Stop at todayCal so future days in an incomplete period are NEVER counted as missed
         while (!cursor.after(todayCal)) {
             val dStr = df.format(cursor.time)
-            val scheduledHabits = getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-            val scheduledIds = scheduledHabits.map { it.id }.toSet()
-            val dayLogs = logsByDate[dStr].orEmpty().filter { it.habitId in scheduledIds }
-            val completedIds = dayLogs.filter { it.completed }.map { it.habitId }.toSet()
-            val explicitMissedIds = dayLogs.filter { it.isExplicitlyMissed }.map { it.habitId }.toSet()
-
-            val completedOnDay = completedIds.size
-            val uncompletedOnDay = (scheduledHabits.size - completedOnDay).coerceAtLeast(0)
+            val eval = dailyEvalCache.evaluate(dStr, cursor.get(Calendar.DAY_OF_WEEK))
+            val completedOnDay = eval.completedCount
+            val uncompletedOnDay = (eval.scheduledCount - completedOnDay).coerceAtLeast(0)
 
             doneCount += completedOnDay
-            totalScheduled += scheduledHabits.size
+            totalScheduled += eval.scheduledCount
 
             if (dStr < todayStr) {
                 // Finished past days: all uncompleted scheduled habits count as missed
                 missedCount += uncompletedOnDay
             } else {
                 // Today (in-progress day): only explicitly missed habits count as missed; rest are pending
-                val explicitMissedToday = (explicitMissedIds - completedIds).size
-                missedCount += explicitMissedToday
-                pendingCount += (uncompletedOnDay - explicitMissedToday).coerceAtLeast(0)
+                missedCount += eval.explicitMissedCount
+                pendingCount += (uncompletedOnDay - eval.explicitMissedCount).coerceAtLeast(0)
             }
 
             cursor.add(Calendar.DAY_OF_YEAR, 1)
@@ -727,25 +933,29 @@ class HabitRepository(
         )
     }
 
-    fun calculateHeatmapLevel(completed: Int, scheduled: Int): Int {
+    fun calculateHeatmapLevel(
+        completed: Int,
+        scheduled: Int,
+        streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT
+    ): Int {
         if (completed <= 0 || scheduled <= 0) return 0
+        val safeThreshold = streakThresholdPercent.coerceIn(0, 100)
         val percentX100 = completed * 100
         return when {
             completed >= scheduled -> 4           // 100% Perfect Day
-            percentX100 >= scheduled * 70 -> 3    // 70-99% Streak Qualifying
-            percentX100 >= scheduled * 40 -> 2    // 40-69% Medium
-            else -> 1                             // 1-39% Low
+            safeThreshold in 1..99 && percentX100 >= scheduled * safeThreshold -> 3
+            percentX100 >= scheduled * 40 -> 2    // Medium
+            else -> 1                             // Low
         }
     }
 
     private fun buildCurrentMonthHeatmap(
-        habits: List<HabitEntity>,
-        logsByDate: Map<String, List<HabitLogEntity>>,
-        earliestLogByHabit: Map<Long, String>,
+        dailyEvalCache: DailyEvalCache,
         todayCal: Calendar,
-        df: SimpleDateFormat
+        df: SimpleDateFormat,
+        streakThresholdPercent: Int
     ): List<MonthHeatmapDay> {
-        val result = mutableListOf<MonthHeatmapDay>()
+        val result = ArrayList<MonthHeatmapDay>(42)
         val todayStr = df.format(todayCal.time)
         val displayMonth = todayCal.get(Calendar.MONTH)
 
@@ -763,15 +973,16 @@ class HabitRepository(
                 val dStr = df.format(cal.time)
                 val isCurrentMonth = cal.get(Calendar.MONTH) == displayMonth
                 val isFuture = dStr > todayStr
-                val scheduled = if (isFuture) emptyList() else getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-                val scheduledIds = scheduled.map { it.id }.toSet()
-                val completed = if (isFuture) {
-                    0
+                val eval = if (isFuture) {
+                    DailyEvalSummary(0, 0, 0)
                 } else {
-                    logsByDate[dStr]?.filter { it.completed && it.habitId in scheduledIds }
-                        ?.map { it.habitId }?.distinct()?.size ?: 0
+                    dailyEvalCache.evaluate(dStr, cal.get(Calendar.DAY_OF_WEEK))
                 }
-                val level = if (isFuture) 0 else calculateHeatmapLevel(completed, scheduled.size)
+                val level = if (isFuture) 0 else calculateHeatmapLevel(
+                    eval.completedCount,
+                    eval.scheduledCount,
+                    streakThresholdPercent
+                )
 
                 result.add(
                     MonthHeatmapDay(
@@ -781,8 +992,8 @@ class HabitRepository(
                         isCurrentMonth = isCurrentMonth,
                         isToday = dStr == todayStr,
                         isFuture = isFuture,
-                        completedCount = completed,
-                        scheduledCount = scheduled.size,
+                        completedCount = eval.completedCount,
+                        scheduledCount = eval.scheduledCount,
                         level = level
                     )
                 )
@@ -793,13 +1004,12 @@ class HabitRepository(
     }
 
     private fun buildFullHeatmapGrid(
-        habits: List<HabitEntity>,
-        logsByDate: Map<String, List<HabitLogEntity>>,
-        earliestLogByHabit: Map<Long, String>,
+        dailyEvalCache: DailyEvalCache,
         todayCal: Calendar,
-        df: SimpleDateFormat
+        df: SimpleDateFormat,
+        streakThresholdPercent: Int
     ): List<List<HeatmapCell>> {
-        val grid = List(7) { mutableListOf<HeatmapCell>() }
+        val grid = List(7) { ArrayList<HeatmapCell>(28) }
         val heatCal = todayCal.clone() as Calendar
         heatCal.add(Calendar.DAY_OF_YEAR, -180)
         val dow = heatCal.get(Calendar.DAY_OF_WEEK)
@@ -810,18 +1020,15 @@ class HabitRepository(
             val dStr = df.format(heatCal.time)
             val dayOfWeek = heatCal.get(Calendar.DAY_OF_WEEK)
             val rowIndex = if (dayOfWeek == Calendar.SUNDAY) 6 else dayOfWeek - Calendar.MONDAY
-            val scheduled = getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-            val scheduledIds = scheduled.map { it.id }.toSet()
-            val completed = logsByDate[dStr]?.filter { it.completed && it.habitId in scheduledIds }
-                ?.map { it.habitId }?.distinct()?.size ?: 0
-            val level = calculateHeatmapLevel(completed, scheduled.size)
+            val eval = dailyEvalCache.evaluate(dStr, dayOfWeek)
+            val level = calculateHeatmapLevel(eval.completedCount, eval.scheduledCount, streakThresholdPercent)
 
             grid[rowIndex].add(
                 HeatmapCell(
                     dateString = dStr,
                     level = level,
-                    completedCount = completed,
-                    totalCount = scheduled.size
+                    completedCount = eval.completedCount,
+                    totalCount = eval.scheduledCount
                 )
             )
             heatCal.add(Calendar.DAY_OF_YEAR, 1)
@@ -830,14 +1037,12 @@ class HabitRepository(
     }
 
     private fun buildWeeklyDays(
-        habits: List<HabitEntity>,
-        logsByDate: Map<String, List<HabitLogEntity>>,
-        earliestLogByHabit: Map<Long, String>,
+        dailyEvalCache: DailyEvalCache,
         todayCal: Calendar,
         df: SimpleDateFormat,
         dayFormat: SimpleDateFormat
     ): List<DayCompletion> {
-        val list = mutableListOf<DayCompletion>()
+        val list = ArrayList<DayCompletion>(7)
         val todayStr = df.format(todayCal.time)
         val cal = todayCal.clone() as Calendar
         val currentDow = cal.get(Calendar.DAY_OF_WEEK)
@@ -848,20 +1053,17 @@ class HabitRepository(
             val dStr = df.format(cal.time)
             val dayName = dayFormat.format(cal.time)
             val isFuture = dStr > todayStr
-            val scheduled = if (isFuture) emptyList() else getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-            val scheduledIds = scheduled.map { it.id }.toSet()
-            val completed = if (isFuture) {
-                0
+            val eval = if (isFuture) {
+                DailyEvalSummary(0, 0, 0)
             } else {
-                logsByDate[dStr]?.filter { it.completed && it.habitId in scheduledIds }
-                    ?.map { it.habitId }?.distinct()?.size ?: 0
+                dailyEvalCache.evaluate(dStr, cal.get(Calendar.DAY_OF_WEEK))
             }
             list.add(
                 DayCompletion(
                     dayOfWeek = dayName,
                     dateString = dStr,
-                    completedCount = completed,
-                    targetCount = scheduled.size
+                    completedCount = eval.completedCount,
+                    targetCount = eval.scheduledCount
                 )
             )
             cal.add(Calendar.DAY_OF_YEAR, 1)
@@ -870,39 +1072,38 @@ class HabitRepository(
     }
 
     private fun buildTrendPoints(
-        habits: List<HabitEntity>,
-        logsByDate: Map<String, List<HabitLogEntity>>,
-        earliestLogByHabit: Map<Long, String>,
+        dailyEvalCache: DailyEvalCache,
         todayCal: Calendar,
         df: SimpleDateFormat,
-        shortFormat: SimpleDateFormat
+        shortFormat: SimpleDateFormat,
+        streakThresholdPercent: Int
     ): List<TrendPoint> {
-        val points = mutableListOf<TrendPoint>()
+        val points = ArrayList<TrendPoint>(14)
+        val safeThreshold = streakThresholdPercent.coerceIn(0, 100)
         val cal = todayCal.clone() as Calendar
         cal.add(Calendar.DAY_OF_YEAR, -13) // 14-day trend window ending today
 
         for (i in 0 until 14) {
             val dStr = df.format(cal.time)
             val label = shortFormat.format(cal.time)
-            val scheduled = getScheduledHabitsForEvaluation(habits, dStr, earliestLogByHabit)
-            val scheduledIds = scheduled.map { it.id }.toSet()
-            val completed = logsByDate[dStr]?.filter { it.completed && it.habitId in scheduledIds }
-                ?.map { it.habitId }?.distinct()?.size ?: 0
-            val pct = if (scheduled.isNotEmpty()) {
-                ((completed.toFloat() / scheduled.size.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+            val eval = dailyEvalCache.evaluate(dStr, cal.get(Calendar.DAY_OF_WEEK))
+            val pct = if (eval.scheduledCount > 0) {
+                ((eval.completedCount.toFloat() / eval.scheduledCount.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
             } else {
                 0
             }
-            val metThreshold = scheduled.isNotEmpty() && (completed * 100 >= scheduled.size * 70)
+            val metThreshold = eval.scheduledCount > 0 && (
+                safeThreshold == 0 || eval.completedCount * 100 >= eval.scheduledCount * safeThreshold
+                )
             points.add(
                 TrendPoint(
                     dateString = dStr,
                     shortLabel = label,
                     completionPercent = pct,
-                    completedCount = completed,
-                    scheduledCount = scheduled.size,
+                    completedCount = eval.completedCount,
+                    scheduledCount = eval.scheduledCount,
                     metStreakThreshold = metThreshold,
-                    isPerfectDay = scheduled.isNotEmpty() && completed >= scheduled.size
+                    isPerfectDay = eval.scheduledCount > 0 && eval.completedCount >= eval.scheduledCount
                 )
             )
             cal.add(Calendar.DAY_OF_YEAR, 1)
@@ -947,7 +1148,7 @@ class HabitRepository(
                 )
                 toggled
             }
-            backupManager.createSnapshotJson()
+            scheduleAsyncMirrorBackup()
             newCompletedState
         }
     }
@@ -1014,7 +1215,7 @@ class HabitRepository(
                 )
             }
             habitDao.insertLog(entity)
-            backupManager.createSnapshotJson()
+            scheduleAsyncMirrorBackup()
             entity
         }
     }
@@ -1117,7 +1318,7 @@ class HabitRepository(
                 habit.copy(orderIndex = index)
             }
             habitDao.updateHabits(updated)
-            backupManager.createSnapshotJson()
+            scheduleAsyncMirrorBackup()
             Unit
         }
     }

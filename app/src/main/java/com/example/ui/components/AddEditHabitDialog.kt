@@ -211,7 +211,7 @@ fun AddEditHabitBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(horizontal = 18.dp, vertical = 4.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             // Header
@@ -222,7 +222,7 @@ fun AddEditHabitBottomSheet(
             ) {
                 Text(
                     text = if (habitToEdit == null) "New Habit" else "Edit Habit",
-                    fontSize = 20.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = MonoBlack
                 )
@@ -231,94 +231,73 @@ fun AddEditHabitBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Habit Name
-            Text(text = "Habit Name", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = "Habit Name", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+            Spacer(modifier = Modifier.height(5.dp))
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                placeholder = { Text("e.g. Morning Run, Read Books, Code", color = MonoGrayMedium) },
+                placeholder = { Text("e.g. Morning Run, Read Books, Code", color = MonoGrayMedium, fontSize = 13.sp) },
                 modifier = Modifier.fillMaxWidth().testTag("habit_title_input"),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(11.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = activeCategoryStyle.accent,
+                    focusedBorderColor = MonoBlack,
                     unfocusedBorderColor = MonoBorder,
                     focusedTextColor = MonoBlack,
                     unfocusedTextColor = MonoBlack,
-                    cursorColor = activeCategoryStyle.accent,
+                    cursorColor = MonoBlack,
                     focusedContainerColor = MonoWhite,
                     unfocusedContainerColor = MonoWhite
                 )
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Motivation Note / Subtitle
-            Text(text = "Motivation Note / Subtitle", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = "Motivation Note / Subtitle", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+            Spacer(modifier = Modifier.height(5.dp))
             OutlinedTextField(
                 value = subtitle,
                 onValueChange = { subtitle = it },
-                placeholder = { Text("e.g. Build something every day", color = MonoGrayMedium) },
+                placeholder = { Text("e.g. Build something every day", color = MonoGrayMedium, fontSize = 13.sp) },
                 modifier = Modifier.fillMaxWidth().testTag("habit_subtitle_input"),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(11.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = activeCategoryStyle.accent,
+                    focusedBorderColor = MonoBlack,
                     unfocusedBorderColor = MonoBorder,
                     focusedTextColor = MonoBlack,
                     unfocusedTextColor = MonoBlack,
-                    cursorColor = activeCategoryStyle.accent,
+                    cursorColor = MonoBlack,
                     focusedContainerColor = MonoWhite,
                     unfocusedContainerColor = MonoWhite
                 )
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Category Selection (Colorful category icons, including Entertainment & Spiritual)
-            Text(text = "Category", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-            Spacer(modifier = Modifier.height(8.dp))
+            // Category Selection (Clean minimal chips preserving saved category colors)
+            Text(text = "Category", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+            Spacer(modifier = Modifier.height(6.dp))
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(categoryNames) { cat ->
                     val isSelected = cat.equals(category, ignoreCase = true)
                     val catStyle = HabitIcons.getCategoryColorStyle(cat, IsDarkTheme)
-                    val chipBg by animateColorAsState(
-                        targetValue = if (isSelected) catStyle.accent else catStyle.containerBg,
-                        animationSpec = tween(200),
-                        label = "cat_chip_bg"
-                    )
-                    val chipText by animateColorAsState(
-                        targetValue = if (isSelected) catStyle.onAccent else catStyle.accent,
-                        animationSpec = tween(200),
-                        label = "cat_chip_text"
-                    )
-                    val chipBorder by animateColorAsState(
-                        targetValue = if (isSelected) catStyle.accent else catStyle.border,
-                        animationSpec = tween(200),
-                        label = "cat_chip_border"
-                    )
-                    val chipScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.03f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "cat_chip_scale"
-                    )
 
                     Row(
                         modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = chipScale
-                                scaleY = chipScale
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(chipBg)
-                            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, chipBorder), RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) MonoBlack else MonoWhite)
+                            .border(
+                                BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) MonoBlack else MonoBorder),
+                                RoundedCornerShape(14.dp)
+                            )
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 category = cat
@@ -327,71 +306,72 @@ fun AddEditHabitBottomSheet(
                                     iconName = HabitIcons.getDefaultIconForCategory(cat)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("category_chip_${cat.lowercase()}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = HabitIcons.getCategoryIcon(cat),
                             contentDescription = null,
-                            tint = chipText,
-                            modifier = Modifier.size(15.dp)
+                            tint = if (isSelected) MonoWhite else catStyle.accent,
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = cat,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = chipText
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MonoWhite else MonoBlack
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Interactive Colorful Icon Picker
-            Text(text = "Icon", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-            Spacer(modifier = Modifier.height(8.dp))
+            // Compact Minimal Icon Picker (no painting-style gradient fills; preserves category colors)
+            Text(text = "Icon", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Live Selected Icon Preview Banner
+            // Compact Selected Icon Preview Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(activeCategoryStyle.containerBg.copy(alpha = 0.65f))
-                    .border(BorderStroke(1.dp, activeCategoryStyle.border), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(MonoSurfaceVariant)
+                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(13.dp))
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HabitIconBadge(
                     iconName = iconName,
                     category = category,
-                    size = 48.dp,
-                    iconSize = 24.dp,
+                    size = 38.dp,
+                    iconSize = 20.dp,
                     isRoundedRect = true,
-                    isSelected = true
+                    isSelected = false,
+                    animate = true
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = HabitIcons.getIconDisplayLabel(iconName),
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = MonoBlack
                     )
                     Text(
-                        text = "Selected icon · $category theme",
-                        fontSize = 11.sp,
+                        text = "$category icon",
+                        fontSize = 10.sp,
                         color = MonoGrayMedium
                     )
                 }
                 CategoryTagPill(category = category)
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Colorful Icon Group selector tabs
+            // Icon Group selector tabs
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -400,90 +380,65 @@ fun AddEditHabitBottomSheet(
                     val group = HabitIcons.iconGroups[index]
                     val isSelected = index == selectedIconGroupIndex
                     val grpStyle = HabitIcons.getCategoryColorStyle(group.categoryName, IsDarkTheme)
-                    val tabBg by animateColorAsState(
-                        targetValue = if (isSelected) grpStyle.accent else MonoSurfaceVariant,
-                        animationSpec = tween(180),
-                        label = "icon_tab_bg"
-                    )
-                    val tabFg by animateColorAsState(
-                        targetValue = if (isSelected) grpStyle.onAccent else grpStyle.accent,
-                        animationSpec = tween(180),
-                        label = "icon_tab_fg"
-                    )
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(tabBg)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) MonoBlack else MonoSurfaceVariant)
                             .border(
-                                BorderStroke(1.dp, if (isSelected) grpStyle.accent else MonoBorder),
-                                RoundedCornerShape(12.dp)
+                                BorderStroke(1.dp, if (isSelected) MonoBlack else MonoBorder),
+                                RoundedCornerShape(10.dp)
                             )
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedIconGroupIndex = index
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
                             .testTag("icon_group_tab_${group.categoryName.lowercase()}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = HabitIcons.getCategoryIcon(group.categoryName),
                             contentDescription = null,
-                            tint = tabFg,
-                            modifier = Modifier.size(13.dp)
+                            tint = if (isSelected) MonoWhite else grpStyle.accent,
+                            modifier = Modifier.size(12.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = group.categoryName,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) grpStyle.onAccent else MonoBlack
+                            color = if (isSelected) MonoWhite else MonoBlack
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Interactive 4x2 Colorful Icon Grid for the active category group
+            // Clean Compact 4x2 Icon Grid (neutral cards + crisp category accent tint, zero gradient fills)
             val activeGroup = HabitIcons.iconGroups[selectedIconGroupIndex]
             val activeGroupStyle = HabitIcons.getCategoryColorStyle(activeGroup.categoryName, IsDarkTheme)
             val iconRows = activeGroup.iconKeys.chunked(4)
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 iconRows.forEach { rowIcons ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         rowIcons.forEach { iconKey ->
                             val isSelected = iconKey == iconName
                             val tileScale by animateFloatAsState(
-                                targetValue = if (isSelected) 1.06f else 1.0f,
+                                targetValue = if (isSelected) 1.03f else 1.0f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioMediumBouncy,
                                     stiffness = Spring.StiffnessMedium
                                 ),
                                 label = "icon_tile_scale"
-                            )
-                            val tileBg by animateColorAsState(
-                                targetValue = if (isSelected) activeGroupStyle.accent else activeGroupStyle.containerBg,
-                                animationSpec = tween(200),
-                                label = "icon_tile_bg"
-                            )
-                            val tileTint by animateColorAsState(
-                                targetValue = if (isSelected) activeGroupStyle.onAccent else activeGroupStyle.accent,
-                                animationSpec = tween(200),
-                                label = "icon_tile_tint"
-                            )
-                            val tileBorder by animateColorAsState(
-                                targetValue = if (isSelected) activeGroupStyle.accent else activeGroupStyle.border,
-                                animationSpec = tween(200),
-                                label = "icon_tile_border"
                             )
 
                             Column(
@@ -493,65 +448,59 @@ fun AddEditHabitBottomSheet(
                                         scaleX = tileScale
                                         scaleY = tileScale
                                     }
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(
-                                        if (isSelected) {
-                                            Brush.linearGradient(
-                                                listOf(tileBg, activeGroupStyle.accentSecondary)
-                                            )
-                                        } else {
-                                            Brush.linearGradient(listOf(tileBg, tileBg))
-                                        }
-                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelected) MonoBlack else MonoWhite)
                                     .border(
-                                        BorderStroke(if (isSelected) 2.dp else 1.dp, tileBorder),
-                                        RoundedCornerShape(14.dp)
+                                        BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) MonoBlack else MonoBorder
+                                        ),
+                                        RoundedCornerShape(12.dp)
                                     )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         iconName = iconKey
                                     }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp)
+                                    .padding(vertical = 7.dp, horizontal = 4.dp)
                                     .testTag("icon_option_$iconKey"),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
                                 Box(contentAlignment = Alignment.TopEnd) {
                                     Box(
-                                        modifier = Modifier.size(32.dp),
+                                        modifier = Modifier.size(26.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = HabitIcons.getIconVector(iconKey),
                                             contentDescription = HabitIcons.getIconDisplayLabel(iconKey),
-                                            modifier = Modifier.size(23.dp),
-                                            tint = tileTint
+                                            modifier = Modifier.size(20.dp),
+                                            tint = if (isSelected) MonoWhite else activeGroupStyle.accent
                                         )
                                     }
                                     if (isSelected) {
                                         Box(
                                             modifier = Modifier
-                                                .size(14.dp)
+                                                .size(12.dp)
                                                 .clip(CircleShape)
-                                                .background(MonoWhite)
-                                                .border(BorderStroke(1.dp, activeGroupStyle.accent), CircleShape),
+                                                .background(MonoWhite),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = "Selected",
-                                                tint = activeGroupStyle.accent,
-                                                modifier = Modifier.size(10.dp)
+                                                tint = MonoBlack,
+                                                modifier = Modifier.size(8.dp)
                                             )
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(3.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = HabitIcons.getIconDisplayLabel(iconKey),
-                                    fontSize = 10.sp,
+                                    fontSize = 9.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) activeGroupStyle.onAccent else MonoBlack,
+                                    color = if (isSelected) MonoWhite else MonoBlack,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -561,7 +510,7 @@ fun AddEditHabitBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Log Type Collection (Check-off + Minutes, Points, Chapters, Done / Missed, Ideas, Problems)
             Row(
@@ -569,50 +518,31 @@ fun AddEditHabitBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Log Type", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+                Text(text = "Log Type", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
                 Text(
                     text = selectedLogType.label,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = activeLogTypeStyle.accent
+                    color = MonoGrayMedium
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(HabitLogType.entries) { type ->
                     val isSelected = type == selectedLogType
                     val style = HabitIcons.getLogTypeColorStyle(type, IsDarkTheme)
-                    val bg by animateColorAsState(
-                        targetValue = if (isSelected) style.accent else style.containerBg,
-                        animationSpec = tween(180),
-                        label = "log_type_bg"
-                    )
-                    val fg by animateColorAsState(
-                        targetValue = if (isSelected) style.onAccent else style.accent,
-                        animationSpec = tween(180),
-                        label = "log_type_fg"
-                    )
-                    val scale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.04f else 1f,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                        label = "log_type_scale"
-                    )
 
                     Row(
                         modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(bg)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) MonoBlack else MonoWhite)
                             .border(
-                                BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) style.accent else style.border),
-                                RoundedCornerShape(14.dp)
+                                BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) MonoBlack else MonoBorder),
+                                RoundedCornerShape(12.dp)
                             )
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -626,28 +556,28 @@ fun AddEditHabitBottomSheet(
                                     goalDuration = "Done / Missed"
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
                             .testTag("log_type_chip_${type.id}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = HabitIcons.getLogTypeIcon(type),
                             contentDescription = type.label,
-                            tint = fg,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (isSelected) MonoWhite else style.accent,
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = type.label,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = fg
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MonoWhite else MonoBlack
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Goal Target / Goal Duration (tailored to selected Log Type)
             if (selectedLogType.isQuantitative) {
@@ -668,25 +598,25 @@ fun AddEditHabitBottomSheet(
                         val isPresetSelected = targetValueText.toIntOrNull() == preset
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isPresetSelected) activeLogTypeStyle.accent else activeLogTypeStyle.containerBg)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isPresetSelected) MonoBlack else MonoWhite)
                                 .border(
-                                    BorderStroke(1.dp, if (isPresetSelected) activeLogTypeStyle.accent else activeLogTypeStyle.border),
-                                    RoundedCornerShape(10.dp)
+                                    BorderStroke(1.dp, if (isPresetSelected) MonoBlack else MonoBorder),
+                                    RoundedCornerShape(9.dp)
                                 )
                                 .clickable {
                                     targetValueText = preset.toString()
                                     goalDuration = selectedLogType.formatTargetGoal(preset)
                                     targetValidationError = null
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
                                 .testTag("target_preset_$preset")
                         ) {
                             Text(
                                 text = selectedLogType.formatValue(preset),
                                 fontSize = 11.sp,
-                                fontWeight = if (isPresetSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (isPresetSelected) activeLogTypeStyle.onAccent else activeLogTypeStyle.accent
+                                fontWeight = if (isPresetSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isPresetSelected) MonoWhite else MonoBlack
                             )
                         }
                     }
@@ -816,19 +746,19 @@ fun AddEditHabitBottomSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Frequency
-            Text(text = "Frequency", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = "Frequency", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+            Spacer(modifier = Modifier.height(5.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(MonoSurfaceVariant)
-                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
-                    .padding(4.dp),
+                    .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(11.dp))
+                    .padding(3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 frequencies.forEach { freq ->
@@ -847,7 +777,7 @@ fun AddEditHabitBottomSheet(
                                     frequency = freq
                                 }
                             }
-                            .padding(vertical = 6.dp),
+                            .padding(vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -861,10 +791,10 @@ fun AddEditHabitBottomSheet(
             }
 
             if (isCustomFrequency) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(7.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     HabitLifecycle.WEEKDAY_CODES.forEach { dayCode ->
                         val active = dayCode in customSelectedDays
@@ -886,7 +816,7 @@ fun AddEditHabitBottomSheet(
                                     customSelectedDays = updated
                                     frequency = HabitLifecycle.buildCustomFrequency(updated)
                                 }
-                                .padding(vertical = 8.dp)
+                                .padding(vertical = 6.dp)
                                 .testTag("custom_day_${dayCode.lowercase()}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -903,9 +833,9 @@ fun AddEditHabitBottomSheet(
 
             // Effective Start Date (for new habits so future start dates never pollute past or today stats)
             if (habitToEdit == null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(text = "Start Date", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(text = "Start Date", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MonoBlack)
+                Spacer(modifier = Modifier.height(5.dp))
                 val tomorrowDateStr = remember(todayDateStr) { HabitLifecycle.addDays(todayDateStr, 1) }
                 val nextWeekDateStr = remember(todayDateStr) { HabitLifecycle.addDays(todayDateStr, 7) }
                 val startOptions = listOf(
@@ -916,11 +846,11 @@ fun AddEditHabitBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
                         .background(MonoSurfaceVariant)
-                        .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(12.dp))
-                        .padding(4.dp),
+                        .border(BorderStroke(1.dp, MonoBorder), RoundedCornerShape(11.dp))
+                        .padding(3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     startOptions.forEach { (label, dateVal) ->
@@ -931,7 +861,7 @@ fun AddEditHabitBottomSheet(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (isSelected) MonoBlack else Color.Transparent)
                                 .clickable { effectiveStartDate = dateVal }
-                                .padding(vertical = 6.dp)
+                                .padding(vertical = 5.dp)
                                 .testTag("start_date_${label.lowercase().replace(" ", "_")}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -946,19 +876,19 @@ fun AddEditHabitBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Daily Reminder Settings
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = MonoSurfaceVariant),
                 border = BorderStroke(1.dp, MonoBorder)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -970,25 +900,25 @@ fun AddEditHabitBottomSheet(
                             imageVector = Icons.Default.AccessTime,
                             contentDescription = null,
                             tint = activeCategoryStyle.accent,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
                                 text = "Daily Reminder",
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MonoBlack
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = reminderTime,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MonoBlack
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Icon(imageVector = Icons.Default.Edit, contentDescription = "Change time", tint = MonoGrayMedium, modifier = Modifier.size(12.dp))
+                                Icon(imageVector = Icons.Default.Edit, contentDescription = "Change time", tint = MonoGrayMedium, modifier = Modifier.size(11.dp))
                             }
                         }
                     }
@@ -1006,7 +936,7 @@ fun AddEditHabitBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             // Action Buttons
             Button(
@@ -1055,9 +985,9 @@ fun AddEditHabitBottomSheet(
                 enabled = title.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(46.dp)
                     .testTag("save_habit_button"),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MonoBlack,
                     contentColor = MonoWhite,
@@ -1067,30 +997,30 @@ fun AddEditHabitBottomSheet(
             ) {
                 Text(
                     text = if (habitToEdit == null) "Create Habit" else "Save Changes",
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
 
             if (habitToEdit != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onDelete(habitToEdit.id) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(44.dp)
                         .testTag("delete_habit_button"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
                     border = BorderStroke(1.dp, Color(0xFFDC2626))
                 ) {
-                    Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "Delete Habit", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "Delete Habit", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(22.dp))
         }
     }
 

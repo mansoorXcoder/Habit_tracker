@@ -102,8 +102,9 @@ data class ProgressStats(
     val totalCompleted: Int = 0,
     val totalMissed: Int = 0,
     val totalScheduled: Int = 0,
-    val currentStreakDays: Int = 0, // >= 70% daily scheduled habits completed
+    val currentStreakDays: Int = 0, // >= streakThresholdPercent daily scheduled habits completed
     val bestStreakDays: Int = 0,
+    val streakThresholdPercent: Int = UserProfileEntity.DEFAULT_STREAK_THRESHOLD_PERCENT,
     val perfectDaysCount: Int = 0,  // 100% daily scheduled habits completed (tracked separately)
     val perfectStreakDays: Int = 0,
     val livesCount: Int = UserProfileEntity.INITIAL_LIVES_COUNT,

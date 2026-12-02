@@ -127,13 +127,16 @@ fun TodayScreen(
         label = "linear_progress"
     )
 
-    val now = Date()
-    val dateDisplay = SimpleDateFormat("MMM d, yyyy", Locale.US).format(now)
-    val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    val greeting = when {
-        hourOfDay < 12 -> "Good Morning,"
-        hourOfDay < 17 -> "Good Afternoon,"
-        else -> "Good Evening,"
+    val dateDisplay = remember(progressStats.currentMonthTitle, todayHabits.size) {
+        SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date())
+    }
+    val greeting = remember(progressStats.currentMonthTitle, todayHabits.size) {
+        val hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        when {
+            hourOfDay < 12 -> "Good Morning,"
+            hourOfDay < 17 -> "Good Afternoon,"
+            else -> "Good Evening,"
+        }
     }
     val heroSubtitle = userProfile.customMorningMessage.ifBlank {
         "Small daily habits build unstoppable momentum."
@@ -159,7 +162,7 @@ fun TodayScreen(
     }
 
     val listState = rememberLazyListState()
-    val backdropScrollAlpha by remember {
+    val backdropScrollAlphaState = remember {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) {
                 0f
@@ -186,7 +189,7 @@ fun TodayScreen(
                     .fillMaxWidth()
                     .height(heroBackdropHeight)
                     .align(Alignment.TopCenter)
-                    .graphicsLayer { alpha = backdropScrollAlpha }
+                    .graphicsLayer { alpha = backdropScrollAlphaState.value }
                     .testTag("home_immersive_background")
             )
         }
@@ -401,12 +404,13 @@ fun TodayScreen(
 
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            // Streak Eligibility Status (70% vs 100%)
+                            // Streak Eligibility Status (customizable threshold vs 100%)
+                            val threshold = progressStats.streakThresholdPercent.coerceIn(0, 100)
                             val streakStatusText = when {
                                 totalCount == 0 -> "Rest day · Unscheduled days won't break your streak"
                                 todayPercent >= 100 -> "★ 100% Perfect Day & Daily Streak unlocked!"
-                                todayPercent >= 70 -> "✓ 70% Daily Streak qualified! Complete all for a Perfect Day"
-                                else -> "Reach 70% today to qualify for your daily streak"
+                                todayPercent >= threshold -> "✓ ${threshold}% Daily Streak qualified! Complete all for a Perfect Day"
+                                else -> "Reach ${threshold}% today to qualify for your daily streak"
                             }
                             Text(
                                 text = streakStatusText,

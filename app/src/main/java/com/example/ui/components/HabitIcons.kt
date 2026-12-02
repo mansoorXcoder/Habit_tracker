@@ -536,7 +536,8 @@ fun HabitIconBadge(
     backgroundColor: Color? = null,
     iconTint: Color? = null,
     isRoundedRect: Boolean = false,
-    isSelected: Boolean = false
+    isSelected: Boolean = false,
+    animate: Boolean = false
 ) {
     val resolvedCategory = category?.takeIf { it.isNotBlank() } ?: HabitIcons.getIconCategory(iconName)
     val style = HabitIcons.getCategoryColorStyle(resolvedCategory, IsDarkTheme)
@@ -554,53 +555,69 @@ fun HabitIconBadge(
     }
     val targetBorder = if (isSelected) style.accent else style.border
 
-    val animatedBg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = tween(durationMillis = 220),
-        label = "habit_icon_bg"
-    )
-    val animatedTint by animateColorAsState(
-        targetValue = targetTint,
-        animationSpec = tween(durationMillis = 220),
-        label = "habit_icon_tint"
-    )
-    val animatedBorder by animateColorAsState(
-        targetValue = targetBorder,
-        animationSpec = tween(durationMillis = 220),
-        label = "habit_icon_border"
-    )
-    val badgeScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.04f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "habit_icon_scale"
-    )
+    val resolvedBg = if (animate) {
+        animateColorAsState(
+            targetValue = targetBg,
+            animationSpec = tween(durationMillis = 180),
+            label = "habit_icon_bg"
+        ).value
+    } else {
+        targetBg
+    }
+    val resolvedTint = if (animate) {
+        animateColorAsState(
+            targetValue = targetTint,
+            animationSpec = tween(durationMillis = 180),
+            label = "habit_icon_tint"
+        ).value
+    } else {
+        targetTint
+    }
+    val resolvedBorder = if (animate) {
+        animateColorAsState(
+            targetValue = targetBorder,
+            animationSpec = tween(durationMillis = 180),
+            label = "habit_icon_border"
+        ).value
+    } else {
+        targetBorder
+    }
+    val resolvedScale = if (animate) {
+        animateFloatAsState(
+            targetValue = if (isSelected) 1.04f else 1.0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "habit_icon_scale"
+        ).value
+    } else {
+        1f
+    }
 
     Box(
         modifier = modifier
             .size(size)
-            .graphicsLayer {
-                scaleX = badgeScale
-                scaleY = badgeScale
-            }
-            .clip(shape)
-            .background(
-                if (isSelected) {
-                    Brush.linearGradient(listOf(animatedBg, style.accentSecondary))
+            .then(
+                if (animate) {
+                    Modifier.graphicsLayer {
+                        scaleX = resolvedScale
+                        scaleY = resolvedScale
+                    }
                 } else {
-                    Brush.linearGradient(listOf(animatedBg, animatedBg))
+                    Modifier
                 }
             )
-            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, animatedBorder), shape),
+            .clip(shape)
+            .background(resolvedBg)
+            .border(BorderStroke(if (isSelected) 1.5.dp else 1.dp, resolvedBorder), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = HabitIcons.getIconVector(iconName),
             contentDescription = HabitIcons.getIconDisplayLabel(iconName),
             modifier = Modifier.size(iconSize),
-            tint = animatedTint
+            tint = resolvedTint
         )
     }
 }
